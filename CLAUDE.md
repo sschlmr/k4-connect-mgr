@@ -98,6 +98,24 @@ through `ServerApi`; API calls need the per-run page token and our own Host
 header. The page is a string in `calendar_page.py` so installers need no data
 files.
 
+### Usage record
+
+`k4cm admin usage` reads `usage_sessions` (one row per use of a device, keyed
+by `device_kind`/`device_id` so non-radio equipment can join later) and
+`usage_links` (each relayed connection, bytes up = member→device, down =
+device→member). A radio's row is opened in `db.activate` and closed in
+`db._transition`, in the same statements as the assignment change, so no
+ending path can miss it. The relay opens a link row on connect, the monitor
+stores live byte counts each tick (`relay.record_traffic`), and `Database`
+closes links left open by a stopped server at `last_seen_at`. First creation
+of the tables backfills from `assignments` and `relay.disconnect` audit rows
+(`usage.parse_relay_disconnect` — keep that audit format or keep the parser).
+Report windows are capped at 31 days; `[usage] retention_days` prunes.
+
+The client's `admin_gate.py` hides the admin group's contents, and options
+whose help starts with "Admin:" (on `MemberCommand` commands), from non-admins
+by asking `/me`. That is presentation only; `require_admin` is the control.
+
 ### Addresses per radio
 
 `host`/`cat_port` is the LAN CAT address, used only by the server and never sent to

@@ -369,6 +369,24 @@ def create_app(
     async def force_release(assignment_id: int, admin: User = Depends(require_admin)):
         return await manager.force_release(assignment_id, admin.callsign)
 
+    @app.get("/usage")
+    async def usage_report(
+        start: str | None = None,
+        end: str | None = None,
+        callsign: str | None = None,
+        device: str | None = None,
+        kind: str | None = None,
+        admin: User = Depends(require_admin),
+    ):
+        """Who used what and when in [start, end) (UTC ISO; default the last
+        24 hours, at most 31 days)."""
+        try:
+            begin = parse_dt(start) if start else None
+            finish = parse_dt(end) if end else None
+        except ValueError as e:
+            raise ManagerError(400, f"start and end must be ISO date-times: {e}") from e
+        return manager.usage_report(begin, finish, callsign, device, kind)
+
     @app.get("/audit")
     async def read_audit(
         hours: float | None = None,

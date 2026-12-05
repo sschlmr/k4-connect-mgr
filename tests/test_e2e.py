@@ -140,7 +140,79 @@ async def test_busy_radio_offers_the_queue(live):
 async def test_member_cannot_run_admin_commands(live):
     result = await run_cli("admin", "users")
     assert result.exit_code == 1
-    assert "admin privileges required" in result.output
+    assert "for site administrators only" in result.output
+    assert "W1AW is not an administrator's key" in result.output
+
+
+async def test_member_is_told_admin_exists_but_not_what_it_holds(live):
+    top = await run_cli("--help")
+    assert "admin" in top.output and "administrators only" in top.output
+
+    for args in (("admin",), ("admin", "--help"), ("admin", "usage", "--help")):
+        result = await run_cli(*args)
+        assert "for site administrators only" in result.output, args
+        for command in ("users", "radios", "sessions", "audit", "service", "--force-release", "--days"):
+            assert command not in result.output, (args, command)
+
+    add_help = await run_cli("schedule", "add", "--help")
+    assert add_help.exit_code == 0, add_help.output
+    assert "--start" in add_help.output and "--override" not in add_help.output
+
+
+async def test_admin_sees_the_admin_commands_and_options(live, tmp_path):
+    import os
+
+    admin_dir = tmp_path / "admin-help"
+    admin_dir.mkdir()
+    save_config(
+        ClientConfig(server_url=live.base_url, callsign="ADMIN", api_key=live.fixture.keys["ADMIN"]),
+        admin_dir / "config.toml",
+    )
+    os.environ["K4CM_CLIENT_DIR"] = str(admin_dir)
+
+    listing = await run_cli("admin", "--help")
+    for command in ("users", "radios", "sessions", "audit", "service", "usage"):
+        assert command in listing.output, command
+    assert "--override" in (await run_cli("schedule", "add", "--help")).output
+
+
+async def test_the_server_refuses_a_member_whatever_the_client_shows(live):
+    import httpx
+
+    async with httpx.AsyncClient(base_url=live.base_url) as client:
+        for path in ("/users", "/usage", "/audit"):
+            response = await client.get(path, headers=live.fixture.headers("W1AW"))
+            assert response.status_code == 403, path
+
+
+async def test_admin_usage_reports_who_used_what(live, tmp_path):
+    import os
+
+    fixture = live.fixture
+    await run_cli("request", "k4a", "--no-watch")
+    await run_cli("release")
+
+    admin_dir = tmp_path / "admin-usage"
+    admin_dir.mkdir()
+    save_config(
+        ClientConfig(server_url=live.base_url, callsign="ADMIN", api_key=fixture.keys["ADMIN"]),
+        admin_dir / "config.toml",
+    )
+    os.environ["K4CM_CLIENT_DIR"] = str(admin_dir)
+
+    report = await run_cli("admin", "usage")
+    assert report.exit_code == 0, report.output
+    assert "W1AW" in report.output and "K4 Alpha" in report.output and "released" in report.output
+    assert "Totals by member" in report.output
+
+    as_csv = await run_cli("admin", "usage", "--days", "7", "--csv")
+    assert as_csv.exit_code == 0, as_csv.output
+    header, row = as_csv.output.strip().splitlines()[:2]
+    assert header.startswith("start,end,callsign,device_kind")
+    assert ",W1AW,radio,k4a,K4 Alpha," in row
+
+    too_long = await run_cli("admin", "usage", "--days", "40")
+    assert too_long.exit_code == 2 and "from 1 to 31" in too_long.output
 
 
 async def test_admin_commands_with_an_admin_key(live, tmp_path):

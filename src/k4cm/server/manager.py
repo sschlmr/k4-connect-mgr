@@ -51,6 +51,7 @@ from .bookings import BookingService, fmt_local, service_label
 from .config import ServerConfig
 from .db import ClaimConflict, Database
 from .relay import RelayManager, normalize_addr
+from .usage import UsageError, build_report, report_window
 
 PASSWORD_BYTES = 12
 
@@ -86,6 +87,7 @@ class AssignmentManager:
         self.relay = RelayManager(config, db, self.logger)
         self.bookings = BookingService(config, db, self.logger)
         self._last_ending_check: datetime | None = None
+        self._last_usage_prune: datetime | None = None
 
     # -- radio helpers -----------------------------------------------------
 
@@ -262,7 +264,7 @@ class AssignmentManager:
                     radio_id=radio.id,
                 ) from e
 
-            if not self.db.activate(claim.id):
+            if not self.db.activate(claim.id, metered=bool(radio.relay_port)):
                 # The monitor gave up on this claim while the radio was slow to
                 # answer. Don't leave our password live on the radio.
                 await self._lock_radio(radio)
@@ -861,6 +863,48 @@ class AssignmentManager:
             current = self.db.get_assignment(assignment_id)
             raise ManagerError(409, f"assignment {assignment_id} is not active ({current.state.value})")
         return {"forced": assignment.radio_id, "callsign": assignment.callsign}
+
+    # -- usage record --------------------------------------------------------
+
+    def usage_report(
+        self,
+        start: datetime | None = None,
+        end: datetime | None = None,
+        callsign: str | None = None,
+        device: str | None = None,
+        kind: str | None = None,
+    ) -> dict[str, Any]:
+        """Who used what and when, with session time, connected time and
+        traffic, for a window of up to 31 days (default the last 24 hours)."""
+        now = utcnow()
+        try:
+            start, end = report_window(start, end, now)
+        except UsageError as e:
+            raise ManagerError(400, str(e)) from e
+        device_id = device
+        if device and (kind in (None, "radio")):
+            radio = self.config.find_radio(device)
+            device_id = radio.id if radio else device
+        self.relay.record_traffic()  # so live links show their bytes to now
+        sessions = self.db.usage_between(start, end, callsign, device_id, kind)
+        report = build_report(sessions, self.config.radios, start, end, now)
+        report["retention_days"] = self.config.usage.retention_days
+        return report
+
+    def prune_usage(self, now: datetime | None = None, force: bool = False) -> int:
+        """Drop usage records older than `[usage] retention_days` (0 keeps them
+        forever). Runs at most hourly unless forced."""
+        now = now or utcnow()
+        if not force and self._last_usage_prune is not None and now - self._last_usage_prune < timedelta(hours=1):
+            return 0
+        self._last_usage_prune = now
+        days = self.config.usage.retention_days
+        if days <= 0:
+            return 0
+        removed = self.db.prune_usage(now - timedelta(days=days))
+        if removed:
+            self.db.audit("system", "usage.pruned", f"{removed} session(s) older than {days} days")
+        return removed
 
     async def reload_radios(self, actor: str) -> dict[str, Any]:
         try:

@@ -1,5 +1,6 @@
 """Background monitor: disconnect detection, deadline enforcement, offer expiry,
-and the calendar (bookings capping deadlines, auto-sessions, hold windows).
+the calendar (bookings capping deadlines, auto-sessions, hold windows), and
+keeping the usage record current (relay byte counts, retention).
 
 Decisions here are made from a snapshot that can go stale while the monitor
 awaits radios, so each ending passes `still_due` and the manager re-checks it
@@ -61,6 +62,8 @@ class Monitor:
         await self.manager.enforce_bookings(now)
         await self._enforce_sessions(now)
         await self._probe_idle_radios()
+        self.manager.relay.record_traffic()
+        self.manager.prune_usage(now)
 
     async def _enforce_sessions(self, now: datetime) -> None:
         session = self.config.session

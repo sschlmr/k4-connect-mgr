@@ -190,6 +190,18 @@ class ServerApi:
     def force_release(self, assignment_id: int) -> dict:
         return self._request("DELETE", f"/assignments/{assignment_id}")
 
+    def usage(
+        self,
+        start: str | None = None,
+        end: str | None = None,
+        callsign: str | None = None,
+        device: str | None = None,
+        kind: str | None = None,
+    ) -> dict:
+        wanted = {"start": start, "end": end, "callsign": callsign, "device": device, "kind": kind}
+        params = {k: v for k, v in wanted.items() if v}
+        return self._request("GET", "/usage", params=params)
+
     def audit(self, hours: float | None = None, actor: str | None = None, limit: int = 200) -> list:
         params: dict[str, Any] = {"limit": limit}
         if hours:

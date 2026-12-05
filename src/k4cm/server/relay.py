@@ -22,6 +22,11 @@ the bytes each way, and which side closed first. Without that, a link that
 drops mid-session leaves only a run of `relay.connect` redials, which looks
 the same whether the member's internet, the site LAN or the radio failed.
 
+Each admitted link is also written to the usage record (`usage_links`) with its
+bytes each way. The running counts are stored at every monitor pass
+(`record_traffic`), so the usage report is current for live links and a server
+that stops abruptly loses at most one poll interval of them.
+
 `[relay] timing` (off by default) is for a link that stays up but stutters,
 such as a panadapter that freezes for a moment every second or two. Ping can
 look perfect while that happens, so the relay times the stream itself: gaps
@@ -138,6 +143,7 @@ class _Link:
         self.sent = {"member": 0, "radio": 0}  # bytes each side sent through us
         self.heard = {"member": 0.0, "radio": 0.0}  # monotonic time each side last sent
         self.ended_by: str | None = None       # the first side to close, and how
+        self.usage_id: int | None = None       # its usage_links row, once connected
         self.timing: _Timing | None = None     # set while [relay] timing is on
 
     def abort(self) -> None:
@@ -268,6 +274,16 @@ class RelayManager:
     def link_count(self, radio_id: str) -> int:
         return len(self._links.get(radio_id, ()))
 
+    def record_traffic(self) -> None:
+        """Store every live link's byte counts in the usage record."""
+        for links in list(self._links.values()):
+            for link in list(links):
+                self._store_traffic(link)
+
+    def _store_traffic(self, link: _Link, closed: bool = False) -> None:
+        if link.usage_id is not None:
+            self.db.update_usage_link(link.usage_id, link.sent["member"], link.sent["radio"], closed)
+
     async def _handle(self, radio_id: str, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         peer = writer.get_extra_info("peername")
         addr = normalize_addr(peer[0] if peer else None)
@@ -310,6 +326,7 @@ class RelayManager:
 
         callsign = self._callsign(link)
         self.db.audit(callsign, "relay.connect", f"{radio.id} from {link.addr}")
+        link.usage_id = self.db.open_usage_link(link.assignment_id, link.addr)
         started = time.monotonic()
         link.heard = {"member": started, "radio": started}
         if self.timing:  # timed from the onward connection, not the dial
@@ -320,6 +337,7 @@ class RelayManager:
             return_exceptions=True,
         )
         ended = time.monotonic()
+        self._store_traffic(link, closed=True)
         how = "session ended" if link.cut else (link.ended_by or "closed")
         # A K4 hangs up on a client silent for ~10 s, so "radio closed the link"
         # after a long member silence means the member's path died, not the radio.

@@ -1,4 +1,5 @@
-"""SQLite storage: users, assignments, per-radio wait queues, bookings, audit trail.
+"""SQLite storage: users, assignments, per-radio wait queues, bookings, audit
+trail, and the usage record.
 
 Radios are not stored here — they come from the server config file.
 
@@ -11,6 +12,13 @@ that someone else has already ended is never ended (or extended) again.
 
 There is no migration framework: the schema is CREATE ... IF NOT EXISTS, and
 the few columns added since 0.1.0 are back-filled by `_add_missing_columns`.
+
+The usage record (`usage_sessions`, `usage_links`) is kept apart from the audit
+trail so it can be reported and pruned on its own terms. A radio session's row
+is opened and closed by the same statements that activate and end the
+assignment, so no path that ends a session can leave it open. When the tables
+are first created they are filled from the assignments and the relay's
+`relay.disconnect` audit rows, so the report covers history from day one.
 """
 
 from __future__ import annotations
@@ -35,6 +43,7 @@ from ..models import (
     parse_dt,
     utcnow,
 )
+from .usage import parse_relay_disconnect
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (
@@ -125,6 +134,37 @@ CREATE TABLE IF NOT EXISTS notices (
     read_at    TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_notices_callsign ON notices(callsign, read_at);
+
+-- Who used which piece of site equipment, and when. device_kind is 'radio'
+-- today; antennas, amplifiers and tuners get their own kinds in the same table.
+-- metered: whether traffic was measured (a radio relayed through this server).
+CREATE TABLE IF NOT EXISTS usage_sessions (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    device_kind   TEXT NOT NULL,
+    device_id     TEXT NOT NULL,
+    callsign      TEXT NOT NULL,
+    started_at    TEXT NOT NULL,
+    ended_at      TEXT,
+    ended_how     TEXT NOT NULL DEFAULT '',
+    metered       INTEGER NOT NULL DEFAULT 0,
+    assignment_id INTEGER UNIQUE
+);
+CREATE INDEX IF NOT EXISTS idx_usage_sessions_time ON usage_sessions(started_at);
+
+-- Each connection made during a session, with the bytes it carried each way:
+-- up is member -> device, down is device -> member. last_seen_at is refreshed
+-- while the link is open, so a server restart leaves a sensible end time.
+CREATE TABLE IF NOT EXISTS usage_links (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    usage_id        INTEGER NOT NULL REFERENCES usage_sessions(id) ON DELETE CASCADE,
+    connected_at    TEXT NOT NULL,
+    last_seen_at    TEXT NOT NULL,
+    disconnected_at TEXT,
+    from_addr       TEXT,
+    bytes_up        INTEGER NOT NULL DEFAULT 0,
+    bytes_down      INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_usage_links_usage ON usage_links(usage_id);
 """
 
 # Columns added after the first release: (table, column, declaration). Existing
@@ -233,9 +273,69 @@ class Database:
 
     def initialize(self) -> None:
         with self._lock:
+            new_usage = self._conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'usage_sessions'"
+            ).fetchone() is None
             self._conn.executescript(SCHEMA)
             self._add_missing_columns()
+            if new_usage:
+                self._backfill_usage()
+            # Links still open belong to a server that stopped without closing
+            # them: they ended no later than they were last seen.
+            self._conn.execute(
+                "UPDATE usage_links SET disconnected_at = last_seen_at WHERE disconnected_at IS NULL"
+            )
             self._conn.commit()
+
+    def _backfill_usage(self) -> None:
+        """Fill the new usage tables from what was recorded before they existed."""
+        rows = self._conn.execute(
+            "SELECT * FROM assignments WHERE state NOT IN (?, ?) ORDER BY id",
+            (AssignmentState.PENDING.value, AssignmentState.FAILED.value),
+        ).fetchall()
+        for row in rows:
+            ended = row["state"] != AssignmentState.ACTIVE.value
+            self._conn.execute(
+                "INSERT INTO usage_sessions (device_kind, device_id, callsign, started_at, ended_at,"
+                " ended_how, metered, assignment_id) VALUES ('radio', ?, ?, ?, ?, ?, 0, ?)",
+                (
+                    row["radio_id"],
+                    row["callsign"],
+                    row["started_at"],
+                    row["ended_at"] if ended else None,
+                    row["state"] if ended else "",
+                    row["id"],
+                ),
+            )
+        for audit in self._conn.execute(
+            "SELECT * FROM audit WHERE action = 'relay.disconnect' ORDER BY id"
+        ).fetchall():
+            link = parse_relay_disconnect(audit["detail"])
+            if link is None:
+                continue
+            ended_at = parse_dt(audit["timestamp"])
+            connected_at = ended_at - timedelta(seconds=link.seconds)
+            session = self._conn.execute(
+                "SELECT id FROM usage_sessions WHERE device_id = ? AND callsign = ? AND started_at <= ?"
+                " AND (ended_at IS NULL OR ended_at >= ?) ORDER BY started_at DESC LIMIT 1",
+                (link.radio_id, audit["actor"], isoformat(ended_at), isoformat(connected_at)),
+            ).fetchone()
+            if session is None:
+                continue
+            self._conn.execute(
+                "INSERT INTO usage_links (usage_id, connected_at, last_seen_at, disconnected_at,"
+                " from_addr, bytes_up, bytes_down) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (
+                    session["id"],
+                    isoformat(connected_at),
+                    audit["timestamp"],
+                    audit["timestamp"],
+                    link.addr,
+                    link.bytes_up,
+                    link.bytes_down,
+                ),
+            )
+            self._conn.execute("UPDATE usage_sessions SET metered = 1 WHERE id = ?", (session["id"],))
 
     def _add_missing_columns(self) -> None:
         for table, column, declaration in ADDED_COLUMNS:
@@ -360,9 +460,20 @@ class Database:
             client_addr=client_addr,
         )
 
-    def activate(self, assignment_id: int) -> bool:
-        """PENDING -> ACTIVE. False if the claim was abandoned in the meantime."""
-        return self._transition(assignment_id, AssignmentState.PENDING, AssignmentState.ACTIVE)
+    def activate(self, assignment_id: int, metered: bool = False) -> bool:
+        """PENDING -> ACTIVE, opening the session's usage row. False if the
+        claim was abandoned in the meantime. `metered`: the radio is relayed,
+        so its traffic will be counted."""
+        with self._lock:
+            if not self._transition(assignment_id, AssignmentState.PENDING, AssignmentState.ACTIVE, commit=False):
+                return False
+            self._conn.execute(
+                "INSERT INTO usage_sessions (device_kind, device_id, callsign, started_at, metered, assignment_id)"
+                " SELECT 'radio', radio_id, callsign, started_at, ?, id FROM assignments WHERE id = ?",
+                (int(metered), assignment_id),
+            )
+            self._conn.commit()
+        return True
 
     def get_assignment(self, assignment_id: int) -> Assignment | None:
         with self._lock:
@@ -413,22 +524,29 @@ class Database:
         return [_to_assignment(r) for r in rows]
 
     def _transition(
-        self, assignment_id: int, from_state: AssignmentState, to_state: AssignmentState, reason: str = ""
+        self,
+        assignment_id: int,
+        from_state: AssignmentState,
+        to_state: AssignmentState,
+        reason: str = "",
+        commit: bool = True,
     ) -> bool:
         ended = to_state not in LIVE_STATES
+        ended_at = isoformat(utcnow()) if ended else None
         with self._lock:
             cur = self._conn.execute(
                 "UPDATE assignments SET state = ?, ended_at = ?, end_reason = ?"
                 " WHERE id = ? AND state = ?",
-                (
-                    to_state.value,
-                    isoformat(utcnow()) if ended else None,
-                    reason,
-                    assignment_id,
-                    from_state.value,
-                ),
+                (to_state.value, ended_at, reason, assignment_id, from_state.value),
             )
-            self._conn.commit()
+            if cur.rowcount == 1 and ended:
+                self._conn.execute(
+                    "UPDATE usage_sessions SET ended_at = ?, ended_how = ?"
+                    " WHERE assignment_id = ? AND ended_at IS NULL",
+                    (ended_at, to_state.value, assignment_id),
+                )
+            if commit:
+                self._conn.commit()
         return cur.rowcount == 1
 
     def finish_assignment(
@@ -774,6 +892,83 @@ class Database:
         cutoff = utcnow() - age
         with self._lock:
             cur = self._conn.execute("DELETE FROM audit WHERE timestamp < ?", (isoformat(cutoff),))
+            self._conn.commit()
+        return cur.rowcount
+
+    # -- usage record ------------------------------------------------------
+
+    def open_usage_link(self, assignment_id: int, from_addr: str | None) -> int | None:
+        """Record a connection starting during a session. None if the session
+        has no usage row (it ended first)."""
+        now = isoformat(utcnow())
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT id FROM usage_sessions WHERE assignment_id = ?", (assignment_id,)
+            ).fetchone()
+            if row is None:
+                return None
+            cur = self._conn.execute(
+                "INSERT INTO usage_links (usage_id, connected_at, last_seen_at, from_addr)"
+                " VALUES (?, ?, ?, ?)",
+                (row["id"], now, now, from_addr),
+            )
+            self._conn.commit()
+        return int(cur.lastrowid)
+
+    def update_usage_link(self, link_id: int, bytes_up: int, bytes_down: int, closed: bool = False) -> None:
+        """Store a connection's running byte counts; `closed` ends it now."""
+        now = isoformat(utcnow())
+        with self._lock:
+            self._conn.execute(
+                "UPDATE usage_links SET bytes_up = ?, bytes_down = ?, last_seen_at = ?,"
+                " disconnected_at = CASE WHEN ? THEN ? ELSE disconnected_at END WHERE id = ?",
+                (bytes_up, bytes_down, now, int(closed), now, link_id),
+            )
+            self._conn.commit()
+
+    def usage_between(
+        self,
+        start: datetime,
+        end: datetime,
+        callsign: str | None = None,
+        device_id: str | None = None,
+        device_kind: str | None = None,
+    ) -> list[dict]:
+        """Usage sessions overlapping [start, end] (times are stored to the second), oldest first, each with its
+        connections under "links"."""
+        clauses = ["started_at <= ?", "(ended_at IS NULL OR ended_at > ?)"]
+        params: list = [isoformat(end), isoformat(start)]
+        if callsign:
+            clauses.append("callsign = ?")
+            params.append(callsign.strip().upper())
+        if device_id:
+            clauses.append("device_id = ?")
+            params.append(device_id)
+        if device_kind:
+            clauses.append("device_kind = ?")
+            params.append(device_kind)
+        with self._lock:
+            sessions = [
+                dict(r) for r in self._conn.execute(
+                    f"SELECT * FROM usage_sessions WHERE {' AND '.join(clauses)} ORDER BY started_at, id",
+                    params,
+                ).fetchall()
+            ]
+            for session in sessions:
+                session["links"] = [
+                    dict(r) for r in self._conn.execute(
+                        "SELECT * FROM usage_links WHERE usage_id = ? ORDER BY id", (session["id"],)
+                    ).fetchall()
+                ]
+        return sessions
+
+    def prune_usage(self, before: datetime) -> int:
+        """Delete usage sessions that ended before `before` (their links go too)."""
+        with self._lock:
+            cur = self._conn.execute(
+                "DELETE FROM usage_sessions WHERE ended_at IS NOT NULL AND ended_at < ?",
+                (isoformat(before),),
+            )
             self._conn.commit()
         return cur.rowcount
 

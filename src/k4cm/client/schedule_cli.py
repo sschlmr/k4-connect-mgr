@@ -21,6 +21,7 @@ from zoneinfo import ZoneInfo
 import typer
 
 from ..schedule import START_HELP, ScheduleError, parse_duration, parse_until
+from .admin_gate import MemberCommand
 from .api import ApiError, ServerApi
 from .config import ClientConfig
 
@@ -185,7 +186,7 @@ def _book(api: ServerApi, cfg: ClientConfig, body: dict[str, Any], yes: bool) ->
 # -- commands ----------------------------------------------------------------
 
 
-@schedule_app.command("add")
+@schedule_app.command("add", cls=MemberCommand)
 def add(
     radio: str = typer.Argument(..., help="Which K4 (id or name)"),
     start: str = typer.Option(..., "--start", help=f"Local start: {START_HELP}"),
@@ -285,7 +286,7 @@ def show(booking_id: int = typer.Argument(..., help="Booking number, as shown by
             typer.echo(line)
 
 
-@schedule_app.command("edit")
+@schedule_app.command("edit", cls=MemberCommand)
 def edit(
     booking_id: int = typer.Argument(..., help="Booking number"),
     scope: str = typer.Option("all", "--scope", help="this (one date), following (this and later), all"),

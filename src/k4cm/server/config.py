@@ -86,6 +86,12 @@ directory = "backups"
 interval_hours = 24
 retention = 14
 
+[usage]
+# How long the usage record ('k4cm admin usage': who used which radio, when,
+# and the traffic it carried) is kept. 0 keeps it forever. Takes effect at the
+# next server start.
+retention_days = 365
+
 # --- Radio inventory -------------------------------------------------------
 # One [[radios]] block per central-site K4.
 #
@@ -222,6 +228,11 @@ class BackupSettings:
 
 
 @dataclass
+class UsageSettings:
+    retention_days: int = 365
+
+
+@dataclass
 class ServerConfig:
     data_dir: Path
     path: Path
@@ -232,6 +243,7 @@ class ServerConfig:
     relay: RelaySettings = field(default_factory=RelaySettings)
     storage: StorageSettings = field(default_factory=StorageSettings)
     backup: BackupSettings = field(default_factory=BackupSettings)
+    usage: UsageSettings = field(default_factory=UsageSettings)
     radios: dict[str, Radio] = field(default_factory=dict)
 
     # -- resolved paths ----------------------------------------------------
@@ -329,6 +341,7 @@ def load_config(path: Path | None = None, data_dir: Path | None = None) -> Serve
         relay=_section(raw, "relay", RelaySettings),
         storage=_section(raw, "storage", StorageSettings),
         backup=_section(raw, "backup", BackupSettings),
+        usage=_section(raw, "usage", UsageSettings),
         radios=_parse_radios(raw),
     )
 

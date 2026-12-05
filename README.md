@@ -185,6 +185,11 @@ affecting the session.
 
 ### Administration
 
+Every member can see that `k4cm admin` exists, but only a member whose key is
+an administrator's sees its commands, their help, and the admin-only options of
+`k4cm schedule`; anyone else is told the commands are for administrators. The
+server enforces this independently on every admin request.
+
 ```
 k4cm admin users                          list accounts
 k4cm admin users --add W1AW               create one, printing its API key once
@@ -195,6 +200,10 @@ k4cm admin radios --power k4a --action cycle
 k4cm admin sessions                       recent and active sessions
 k4cm admin sessions --force-release 42    end someone's session
 k4cm admin audit --hours 24               read the audit trail
+k4cm admin usage                          who used which radio in the last 24 h
+k4cm admin usage --days 7 --user K6YU     ...or the last N hours/days (max 31)
+k4cm admin usage --from 2026-11-01 --to 2026-11-30 --csv
+                                          whole local days, for a spreadsheet
 k4cm admin service k4a --start "2026-10-20 09:00" --duration 4h
                                           mark a radio "Being serviced"
 k4cm admin service k4a --start now --duration 2h
@@ -278,6 +287,27 @@ from the internet with a publicly trusted certificate.
 - **Audit trail**: every assignment, release, extension, reclaim, admin action,
   power action and failed login, in the database and readable with
   `k4cm admin audit`.
+- **Usage report**: `k4cm admin usage` lists each session in the window (the
+  last 24 hours by default, at most 31 days): when, who, which radio, how long
+  it was held, how long a panel was actually connected, the traffic each way,
+  and how it ended, then totals per member with the heaviest traffic first.
+
+  ```
+  WHEN                  WHO    WHAT  SESSION CONNECTED      DOWN       UP  ENDED
+  Fri 4 Dec 11:02-13:15 K6YU   K4-1    2h13m     1h50m  412.0 MB  18.1 MB  released
+  Sat 5 Dec 07:30-now   W1AW   K4-2      41m         -         -        -  in use
+  ```
+
+  DOWN (site to member) and UP both cross the site's internet link, so this is
+  where to look when the data bill jumps. Traffic and connected time are
+  measured only for radios with `relay_port`, since only then does the link
+  pass through the server; `-` means not measured, not zero. Sessions that
+  overlap the window are shown whole. The record is separate from the audit
+  trail and kept for `[usage] retention_days` (365; 0 keeps it forever; read
+  at startup). When a site upgrades to this version, the record is filled in
+  from earlier sessions, with traffic for relayed links taken from the audit
+  trail (to the nearest 0.1 MB). It names device kinds (`radio` today) so
+  antennas, amplifiers and tuners can join it later.
 - **Backups**: nightly by default into `C:\ProgramData\k4cm\backups\`, keeping
   14, taken with SQLite's online backup API so they are safe while running.
   `k4cm-server backup` takes one now. Point `[backup] directory` at a network

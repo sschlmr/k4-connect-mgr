@@ -7,7 +7,7 @@
     k4cm status              what every K4 at the site is doing
     k4cm schedule ...        book radios ahead of time; see who has booked what
     k4cm calendar            the booking calendar in your browser
-    k4cm admin ...           administrative commands (admin key required)
+    k4cm admin ...           site administration: listed only to administrators
 """
 
 from __future__ import annotations
@@ -21,7 +21,8 @@ import typer
 
 from ..schedule import ScheduleError, parse_duration
 from . import radio as local_radio
-from . import schedule_cli
+from . import schedule_cli, usage_cli
+from .admin_gate import AdminGroup
 from .api import ApiError, ServerApi
 from .completion import patch_typer_zsh
 from .config import (
@@ -38,10 +39,12 @@ from .config import (
 patch_typer_zsh()  # Typer's zsh script misses the first Tab of every shell
 
 app = typer.Typer(help="K4 Connect Manager — request and manage remote K4 sessions", no_args_is_help=True)
-admin_app = typer.Typer(help="Administrative commands (require an admin API key)", no_args_is_help=True)
+# Members see that the admin group exists; only admins see what is in it.
+admin_app = typer.Typer(cls=AdminGroup, help="Site administration (administrators only)", no_args_is_help=True)
 app.add_typer(admin_app, name="admin")
 app.add_typer(schedule_cli.schedule_app, name="schedule")
 admin_app.command("service")(schedule_cli.service)
+admin_app.command("usage")(usage_cli.usage)
 
 POLL_SECONDS = 30
 
