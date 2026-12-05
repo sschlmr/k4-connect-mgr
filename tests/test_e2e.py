@@ -7,6 +7,7 @@ test's event loop stays free to serve the fake radios.
 from __future__ import annotations
 
 import asyncio
+import re
 import threading
 
 import pytest
@@ -66,9 +67,21 @@ async def live(server, tmp_path, monkeypatch):
         await asyncio.to_thread(thread.join, 10)
 
 
-async def run_cli(*args: str) -> object:
+_ANSI = re.compile(r"\x1b\[[0-9;]*m")
+
+
+class _Plain:
+    """A CLI result whose output has no colour codes. CI forces colour, and
+    Rich styles '--' and the option name separately in help text."""
+
+    def __init__(self, result):
+        self.exit_code = result.exit_code
+        self.output = _ANSI.sub("", result.output)
+
+
+async def run_cli(*args: str) -> _Plain:
     """Invoke the CLI off the event loop so the fake radios keep serving."""
-    return await asyncio.to_thread(CliRunner().invoke, cli, list(args))
+    return _Plain(await asyncio.to_thread(CliRunner().invoke, cli, list(args)))
 
 
 async def test_status_lists_the_sites_radios(live):
