@@ -23,8 +23,10 @@ a = Analysis(
     binaries=[],
     datas=[],
     # Typer's --install-completion finds the shell via shellingham, which
-    # imports shellingham.posix / shellingham.nt by name at runtime.
-    hiddenimports=collect_submodules("shellingham"),
+    # imports shellingham.posix / shellingham.nt by name at runtime. `k4cm
+    # docs --open` renders the guide with markdown, which loads its extensions
+    # (tables, fenced_code, toc) by name too.
+    hiddenimports=collect_submodules("shellingham") + collect_submodules("markdown"),
     excludes=["tkinter", "matplotlib", "pytest", "uvicorn", "fastapi"],
     noarchive=False,
 )

@@ -17,6 +17,7 @@ dependencies = [
     "cryptography>=42",
     "python-dateutil>=2.9",
     "tzlocal>=5.0",
+    "markdown>=3.5",  # k4cm docs --open renders the guide
     "tzdata; sys_platform == 'win32'",
 ]
 

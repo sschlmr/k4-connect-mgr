@@ -18,6 +18,7 @@ from collections.abc import Callable
 from typing import Any
 
 import typer
+from typer.core import TyperGroup
 
 from .. import __version__
 from ..schedule import ScheduleError, parse_duration
@@ -40,15 +41,36 @@ from .config import (
 
 patch_typer_zsh()  # Typer's zsh script misses the first Tab of every shell
 
-app = typer.Typer(help="K4 Connect Manager — request and manage remote K4 sessions", no_args_is_help=True)
+# `k4cm --help` groups the commands by what they are for, most used first.
+# Typer shows panels in the order their first command is listed, so the group
+# lists commands in this order rather than in the order they are defined.
+CONTROL, MONITORING, INFO, ADMINISTRATION = "Control", "Monitoring", "Info", "Administration"
+COMMAND_ORDER = [
+    "request", "release", "queue", "schedule", "calendar",  # Control
+    "status", "watch",                                       # Monitoring
+    "docs", "config",                                        # Info
+    "admin",                                                 # Administration
+]
+
+
+class _OrderedGroup(TyperGroup):
+    def list_commands(self, ctx: Any) -> list[str]:
+        names = super().list_commands(ctx)
+        rank = {name: i for i, name in enumerate(COMMAND_ORDER)}
+        return sorted(names, key=lambda name: rank.get(name, len(rank)))
+
+
+app = typer.Typer(
+    cls=_OrderedGroup, help="K4 Connect Manager — request and manage remote K4 sessions", no_args_is_help=True
+)
 # Members see that the admin group exists; only admins see what is in it.
 admin_app = typer.Typer(cls=AdminGroup, help="Site administration (administrators only)", no_args_is_help=True)
-app.add_typer(admin_app, name="admin")
-app.add_typer(schedule_cli.schedule_app, name="schedule")
+app.add_typer(admin_app, name="admin", rich_help_panel=ADMINISTRATION)
+app.add_typer(schedule_cli.schedule_app, name="schedule", rich_help_panel=CONTROL)
 admin_app.command("service")(schedule_cli.service)
 admin_app.command("usage")(usage_cli.usage)
 admin_app.command("probes")(probes_cli.probes)
-app.command("docs")(docs_cli.docs)
+app.command("docs", rich_help_panel=INFO)(docs_cli.docs)
 
 
 def _version_tuple(text: str) -> tuple[int, ...]:
@@ -142,9 +164,9 @@ def minutes(seconds: int | None) -> str:
 # -- config ----------------------------------------------------------------
 
 
-@app.command()
+@app.command(rich_help_panel=INFO)
 def config() -> None:
-    """Set up (or update) this machine's configuration, pinning the server certificate."""
+    """Set up this machine: server, callsign, API key, pinned certificate."""
     path = config_path()
     try:
         current = load_config(path)
@@ -226,7 +248,7 @@ def _pin_certificate(config: ClientConfig) -> None:
 # -- request / release -----------------------------------------------------
 
 
-@app.command()
+@app.command(rich_help_panel=CONTROL)
 def request(
     radio: str = typer.Argument(..., help="Which K4 to request (id or name)"),
     no_watch: bool = typer.Option(False, "--no-watch", help="Return to the shell instead of watching"),
@@ -351,7 +373,7 @@ def _print_manual_details(assignment: dict[str, Any]) -> None:
     typer.echo(f"  Password: {assignment['password']}")
 
 
-@app.command()
+@app.command(rich_help_panel=CONTROL)
 def release() -> None:
     """Disconnect your panel and hand the radio back."""
     api, cfg = get_api()
@@ -376,7 +398,7 @@ def release() -> None:
 # -- status ----------------------------------------------------------------
 
 
-@app.command()
+@app.command(rich_help_panel=MONITORING)
 def status() -> None:
     """Show what every K4 at the site is doing."""
     api, cfg = get_api()
@@ -448,7 +470,7 @@ def _print_session_summary(state: dict[str, Any]) -> None:
 # -- calendar --------------------------------------------------------------
 
 
-@app.command()
+@app.command(rich_help_panel=CONTROL)
 def calendar(
     port: int = typer.Option(0, "--port", help="Local port for the page (default: any free port)"),
     no_browser: bool = typer.Option(False, "--no-browser", help="Print the address instead of opening it"),
@@ -467,10 +489,14 @@ def calendar(
 # -- watch -----------------------------------------------------------------
 
 
-@app.command()
+@app.command(rich_help_panel=MONITORING)
 def watch() -> None:
-    """Watch your sessions: timeout negotiation, queue offers, and connecting
-    your panel when an auto-session booking opens. Runs until Ctrl-C."""
+    """Watch your sessions: expiry warnings, queue offers, auto-session bookings.
+
+    Negotiates the end of a session, takes up a queued radio when it is
+    offered, and connects your panel when an auto-session booking opens.
+    Runs until Ctrl-C.
+    """
     api, cfg = get_api()
     _watch_loop(api, cfg, wait=True)
 
@@ -668,7 +694,7 @@ def _handle_offer(api: ServerApi, cfg: ClientConfig, offer: dict[str, Any]) -> b
 # -- queue -----------------------------------------------------------------
 
 
-@app.command("queue")
+@app.command("queue", rich_help_panel=CONTROL)
 def queue_command(
     radio: str = typer.Argument(None, help="Radio to queue for; omit to show your position"),
     leave: bool = typer.Option(False, "--leave", help="Leave the queue"),

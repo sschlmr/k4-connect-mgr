@@ -42,8 +42,9 @@ Source: "..\..\docs\k4cm-guide.md"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\k4cm (command prompt)"; Filename: "{cmd}"; Parameters: "/K ""{app}\{#ClientExe}"" --help"
-; Notepad, because Windows has no default program for .md files.
-Name: "{group}\K4CM Guide"; Filename: "{win}\notepad.exe"; Parameters: """{app}\k4cm-guide.md"""
+; Rendered as a web page in the browser: opened as .md (Notepad) the tables
+; and diagrams fall apart.
+Name: "{group}\K4CM Guide"; Filename: "{app}\{#ClientExe}"; Parameters: "docs --open"; Flags: runminimized
 
 [Run]
 Filename: "{cmd}"; Parameters: "/K ""{app}\{#ClientExe}"" config"; \

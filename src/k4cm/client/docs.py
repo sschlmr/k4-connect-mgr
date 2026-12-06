@@ -11,11 +11,13 @@ a fixed list:
 
 Run from a source checkout, it is the repository's docs/ folder. The online
 copy is always given too, since an older install may hold an older guide.
+
+`--open` shows it as a web page (guide_html.py) rather than opening the .md
+file, which every platform shows as plain text with the tables broken.
 """
 
 from __future__ import annotations
 
-import subprocess
 import sys
 from pathlib import Path
 
@@ -51,9 +53,9 @@ def find_guide() -> Path | None:
 
 
 def docs(
-    open_it: bool = typer.Option(False, "--open", help="Open the guide as well"),
+    open_it: bool = typer.Option(False, "--open", help="Open the guide in your browser as well"),
 ) -> None:
-    """Show where the K4CM guide is on this machine (and online)."""
+    """Where the K4CM guide is on this machine; --open shows it in your browser."""
     guide = find_guide()
     if guide:
         typer.echo(f"Guide:   {guide}")
@@ -62,9 +64,22 @@ def docs(
     typer.echo(f"Online:  {ONLINE}")
     if not open_it:
         return
-    target = str(guide) if guide else ONLINE
-    if guide and sys.platform == "win32":
-        # Windows has no default program for .md files.
-        subprocess.Popen(["notepad.exe", target])
-    else:
-        typer.launch(target)
+    if guide is None:
+        typer.launch(ONLINE)
+        return
+    page = write_page(guide)
+    typer.echo(f"Opened:  {page}")
+    typer.launch(page.as_uri())
+
+
+def write_page(guide: Path) -> Path:
+    """Render the guide to guide.html in the client's settings folder."""
+    from .. import __version__
+    from ..paths import client_config_dir
+    from .guide_html import render
+
+    folder = client_config_dir()
+    folder.mkdir(parents=True, exist_ok=True)
+    page = folder / "guide.html"
+    page.write_text(render(guide.read_text(encoding="utf-8"), __version__), encoding="utf-8")
+    return page

@@ -179,6 +179,13 @@ httpx buries `ssl.SSLError` inside `ConnectError` — a mismatch must produce th
 "certificate does not match" message, not a generic connectivity error. `check_transport`
 refuses plain `http://` to anything but localhost.
 
+`k4cm --help` groups commands into panels (Control, Monitoring, Info,
+Administration) via `rich_help_panel`; `_OrderedGroup` fixes the listing order
+in `COMMAND_ORDER`, which is also the panel order, so a new command needs an
+entry there. `k4cm docs --open` renders the installed Markdown guide to HTML
+(`guide_html.py`, the `markdown` package, collected as hidden imports in the
+client specs) rather than opening the .md, which shows as broken plain text.
+
 `radio.py` drives the user's own K4/K4-0: `RRT<host>:<port>?<password>;` to connect,
 `RRN;` to disconnect. The panel's own `CC;` is **no evidence**: a real K4/0 reads `CC-1`
 for ~10 s after any `RRT`, even to a dead port, and refuses a wrong password silently
