@@ -252,6 +252,10 @@ Anything else: tell the administrator what you typed and the exact message k4cm 
 | Pinned server certificate | `%APPDATA%\k4cm\server-cert.pem` | `~/.config/k4cm/server-cert.pem` |
 | This guide | Start menu: **K4 Connect Manager Client → K4CM Guide** | `/usr/local/share/doc/k4cm/k4cm-guide.md` |
 
+`k4cm docs` prints where this guide is on your machine, and its online copy; `k4cm docs --open` opens it.
+
+`k4cm --version` prints your client's version and the server's, and says so when the server is newer than your client. On the site PC, `k4cm-server --version` prints the server's.
+
 The settings file holds your API key: don't share it or copy it onto other people's computers. Uninstalling leaves the settings in place; delete the folder yourself if you want them gone.
 
 ## Calendar guide

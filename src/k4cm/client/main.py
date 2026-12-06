@@ -19,7 +19,9 @@ from typing import Any
 
 import typer
 
+from .. import __version__
 from ..schedule import ScheduleError, parse_duration
+from . import docs as docs_cli
 from . import probes_cli, schedule_cli, usage_cli
 from . import radio as local_radio
 from .admin_gate import AdminGroup
@@ -46,6 +48,49 @@ app.add_typer(schedule_cli.schedule_app, name="schedule")
 admin_app.command("service")(schedule_cli.service)
 admin_app.command("usage")(usage_cli.usage)
 admin_app.command("probes")(probes_cli.probes)
+app.command("docs")(docs_cli.docs)
+
+
+def _version_tuple(text: str) -> tuple[int, ...]:
+    parts = []
+    for piece in text.split("."):
+        digits = "".join(ch for ch in piece if ch.isdigit())
+        parts.append(int(digits or 0))
+    return tuple(parts)
+
+
+def _show_version(value: bool) -> None:
+    """`k4cm --version`: this client's version, then the server's, which needs
+    no login (GET /health), so it works with any key or none."""
+    if not value:
+        return
+    typer.echo(f"k4cm {__version__} (client)")
+    try:
+        cfg = load_config()
+        cfg.validate()
+    except ConfigError:
+        typer.echo("server: not configured; run 'k4cm config'")
+        raise typer.Exit()
+    try:
+        server = ServerApi(cfg, timeout=5.0).health().get("version", "?")
+    except ApiError as e:
+        typer.echo(f"server: not reachable at {cfg.server_url} ({e})")
+        raise typer.Exit()
+    typer.echo(f"k4cm-server {server} at {cfg.server_url}")
+    if server != "?" and _version_tuple(server) > _version_tuple(__version__):
+        typer.echo("The server is newer than this client: install the latest client from "
+                   "https://github.com/sschlmr/k4-connect-mgr/releases/latest")
+    raise typer.Exit()
+
+
+@app.callback()
+def _main(
+    version: bool = typer.Option(
+        False, "--version", "-V", callback=_show_version, is_eager=True,
+        help="Show this client's version and the server's, then exit",
+    ),
+) -> None:
+    """K4 Connect Manager — request and manage remote K4 sessions"""
 
 POLL_SECONDS = 30
 

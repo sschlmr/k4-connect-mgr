@@ -162,7 +162,7 @@ commonly flagged regardless of what they contain).
 The guide, [docs/k4cm-guide.md](docs/k4cm-guide.md), covers the whole service
 in four parts: admin, user, calendar and internals. Every client installer puts
 a copy on the member's machine (Windows: a Start menu shortcut; macOS and Linux:
-`/usr/local/share/doc/k4cm/`).
+`/usr/local/share/doc/k4cm/`); `k4cm docs` prints where it is on that machine.
 
 ```
 k4cm status                 what every K4 is doing, and your own session
@@ -176,6 +176,8 @@ k4cm schedule add k4a --start "2026-10-20 19:00" --duration 2h \
      --repeat weekly --on tue,thu --until 2026-12-31
 k4cm schedule list --mine   bookings: yours, --member CALL, or everyone's
 k4cm calendar               the booking calendar in your browser
+k4cm docs                   where the guide is on this machine (--open opens it)
+k4cm --version              this client's version and the server's
 ```
 
 `k4cm request` stays running as the session watcher unless you pass

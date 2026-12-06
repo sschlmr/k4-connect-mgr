@@ -150,6 +150,26 @@ async def test_busy_radio_offers_the_queue(live):
     assert fixture.db.queue_depth("k4a") == 1
 
 
+async def test_version_shows_the_client_and_the_server(live):
+    from k4cm import __version__
+
+    result = await run_cli("--version")
+    assert result.exit_code == 0, result.output
+    assert f"k4cm {__version__} (client)" in result.output
+    assert f"k4cm-server {__version__} at {live.base_url}" in result.output
+    assert "newer than this client" not in result.output
+
+
+async def test_version_still_shows_the_client_without_a_server(tmp_path, monkeypatch):
+    from k4cm import __version__
+
+    monkeypatch.setenv("K4CM_CLIENT_DIR", str(tmp_path / "unconfigured"))
+    result = await run_cli("--version")
+    assert result.exit_code == 0, result.output
+    assert f"k4cm {__version__} (client)" in result.output
+    assert "not configured" in result.output
+
+
 async def test_member_cannot_run_admin_commands(live):
     result = await run_cli("admin", "users")
     assert result.exit_code == 1

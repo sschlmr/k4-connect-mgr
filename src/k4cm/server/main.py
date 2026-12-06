@@ -5,6 +5,7 @@
     k4cm-server backup        take one database snapshot now
     k4cm-server reset-admin   regenerate the admin API key (local recovery path)
     k4cm-server fingerprint   print the TLS certificate fingerprint to publish
+    k4cm-server --version     print the installed version
 """
 
 from __future__ import annotations
@@ -13,6 +14,7 @@ from pathlib import Path
 
 import typer
 
+from .. import __version__
 from ..paths import server_data_dir
 from . import tls
 from .auth import generate_api_key, hash_api_key
@@ -22,6 +24,21 @@ from .db import Database
 from .logging_setup import configure_logging, log_startup_failure
 
 app = typer.Typer(help="K4 Connect Manager — central server", no_args_is_help=True)
+
+
+def _show_version(value: bool) -> None:
+    if value:
+        typer.echo(f"k4cm-server {__version__}")
+        raise typer.Exit()
+
+
+@app.callback()
+def _main(
+    version: bool = typer.Option(
+        False, "--version", "-V", callback=_show_version, is_eager=True, help="Show the version and exit"
+    ),
+) -> None:
+    """K4 Connect Manager — central server"""
 
 
 def _data_dir_option() -> Path:
