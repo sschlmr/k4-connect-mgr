@@ -27,6 +27,7 @@ from .auth import (
     hash_api_key,
     require_admin,
     require_user,
+    source_address,
 )
 from .backup import BackupScheduler
 from .bookings import BookingChanges, BookingError, BookingInput
@@ -34,6 +35,7 @@ from .config import ServerConfig
 from .db import Database
 from .manager import AssignmentManager, ManagerError
 from .monitor import Monitor
+from .probes import API, UNKNOWN_PATH
 
 
 class RadioRequest(BaseModel):
@@ -126,6 +128,19 @@ def create_app(
     app.state.db = db
     app.state.manager = manager
     app.state.monitor = monitor
+
+    @app.middleware("http")
+    async def _count_unknown_paths(request: Request, call_next):
+        """A request no route matches is a scanner's guess (/wp-login.php,
+        /.env, ...): count it in the probe record. A 404 from a real route
+        ("no such user") has an endpoint in its scope and is not counted."""
+        response = await call_next(request)
+        if response.status_code == 404 and "endpoint" not in request.scope:
+            try:
+                db.record_probe(source_address(request), API, UNKNOWN_PATH, request.url.path)
+            except Exception:
+                logger.exception("could not record an unknown-path request")
+        return response
 
     @app.exception_handler(ManagerError)
     async def _manager_error(request: Request, exc: ManagerError) -> JSONResponse:
@@ -386,6 +401,22 @@ def create_app(
         except ValueError as e:
             raise ManagerError(400, f"start and end must be ISO date-times: {e}") from e
         return manager.usage_report(begin, finish, callsign, device, kind)
+
+    @app.get("/probes")
+    async def probe_report(
+        start: str | None = None,
+        end: str | None = None,
+        source: str | None = None,
+        admin: User = Depends(require_admin),
+    ):
+        """Connections and requests turned away in [start, end) (UTC ISO;
+        default the last 24 hours, at most 31 days), by source address."""
+        try:
+            begin = parse_dt(start) if start else None
+            finish = parse_dt(end) if end else None
+        except ValueError as e:
+            raise ManagerError(400, f"start and end must be ISO date-times: {e}") from e
+        return manager.probe_report(begin, finish, source)
 
     @app.get("/audit")
     async def read_audit(

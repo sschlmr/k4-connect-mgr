@@ -204,6 +204,8 @@ k4cm admin usage                          who used which radio in the last 24 h
 k4cm admin usage --days 7 --user K6YU     ...or the last N hours/days (max 31)
 k4cm admin usage --from 2026-11-01 --to 2026-11-30 --csv
                                           whole local days, for a spreadsheet
+k4cm admin probes                         who was turned away at the open ports
+k4cm admin probes --days 7 --all          (scanners, mostly); same windows as usage
 k4cm admin service k4a --start "2026-10-20 09:00" --duration 4h
                                           mark a radio "Being serviced"
 k4cm admin service k4a --start now --duration 2h
@@ -308,6 +310,28 @@ from the internet with a publicly trusted certificate.
   from earlier sessions, with traffic for relayed links taken from the audit
   trail (to the nearest 0.1 MB). It names device kinds (`radio` today) so
   antennas, amplifiers and tuners can join it later.
+- **Probe report**: `k4cm admin probes` lists the addresses turned away at the
+  site's open ports in the window (same options as `usage`, plus `--source`
+  and `--all`), most attempts first: relay connections refused (no session on
+  that radio, or not the session member's address), API keys refused, and
+  requests for paths the API does not have (`/wp-login.php`, `/.env`, ...).
+
+  ```
+  SOURCE           TRIES  FIRST SEEN       LAST SEEN        WHAT
+  45.148.10.81       221  Fri 4 Dec 21:48  Fri 4 Dec 23:48  relay k4-1: no active session x212
+                                                            api: unknown path x9 (/.env)
+  73.15.2.200          2  Sat 5 Dec 15:48  Sat 5 Dec 16:48  relay k4-1: not the session member's address x2 (K6YU's session)
+                                                            also used by member K6YU: probably not a scanner
+  ```
+
+  Attempts are counted per address and hour, so a scan costs one row, not
+  thousands, and the first and last hour of a window count whole. An address
+  a member has used is marked, since a refusal from there is usually that
+  member after their address changed. A connection dropped before it sends an
+  HTTP request (a bare port scan of 8443, a failed TLS handshake) is not seen.
+  Kept for `[usage] retention_days`, like the usage record. On upgrade, the
+  refused keys already in the audit trail are filled in; relay refusals were
+  only written to the log before, so they start then.
 - **Backups**: nightly by default into `C:\ProgramData\k4cm\backups\`, keeping
   14, taken with SQLite's online backup API so they are safe while running.
   `k4cm-server backup` takes one now. Point `[backup] directory` at a network

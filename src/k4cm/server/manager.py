@@ -50,6 +50,7 @@ from .auth import AuthThrottle
 from .bookings import BookingService, fmt_local, service_label
 from .config import ServerConfig
 from .db import ClaimConflict, Database
+from .probes import build_probe_report
 from .relay import RelayManager, normalize_addr
 from .usage import UsageError, build_report, report_window
 
@@ -891,9 +892,25 @@ class AssignmentManager:
         report["retention_days"] = self.config.usage.retention_days
         return report
 
+    def probe_report(
+        self, start: datetime | None = None, end: datetime | None = None, source: str | None = None
+    ) -> dict[str, Any]:
+        """Who was turned away at the site's open ports, by source address, for
+        a window of up to 31 days (default the last 24 hours)."""
+        try:
+            start, end = report_window(start, end, utcnow())
+        except UsageError as e:
+            raise ManagerError(400, str(e)) from e
+        rows = self.db.probes_between(start, end, source)
+        members = self.db.member_addresses(sorted({row["source"] for row in rows}))
+        report = build_probe_report(rows, members, start, end)
+        report["retention_days"] = self.config.usage.retention_days
+        return report
+
     def prune_usage(self, now: datetime | None = None, force: bool = False) -> int:
-        """Drop usage records older than `[usage] retention_days` (0 keeps them
-        forever). Runs at most hourly unless forced."""
+        """Drop usage and probe records older than `[usage] retention_days` (0
+        keeps them forever). Runs at most hourly unless forced. Returns the
+        usage sessions removed."""
         now = now or utcnow()
         if not force and self._last_usage_prune is not None and now - self._last_usage_prune < timedelta(hours=1):
             return 0
@@ -902,8 +919,12 @@ class AssignmentManager:
         if days <= 0:
             return 0
         removed = self.db.prune_usage(now - timedelta(days=days))
-        if removed:
-            self.db.audit("system", "usage.pruned", f"{removed} session(s) older than {days} days")
+        probes = self.db.prune_probes(now - timedelta(days=days))
+        if removed or probes:
+            self.db.audit(
+                "system", "usage.pruned",
+                f"{removed} session(s) and {probes} hourly probe count(s) older than {days} days",
+            )
         return removed
 
     async def reload_radios(self, actor: str) -> dict[str, Any]:

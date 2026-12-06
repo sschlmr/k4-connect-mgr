@@ -164,7 +164,7 @@ async def test_member_is_told_admin_exists_but_not_what_it_holds(live):
     for args in (("admin",), ("admin", "--help"), ("admin", "usage", "--help")):
         result = await run_cli(*args)
         assert "for site administrators only" in result.output, args
-        for command in ("users", "radios", "sessions", "audit", "service", "--force-release", "--days"):
+        for command in ("users", "radios", "sessions", "audit", "service", "probes", "--force-release", "--days"):
             assert command not in result.output, (args, command)
 
     add_help = await run_cli("schedule", "add", "--help")
@@ -184,7 +184,7 @@ async def test_admin_sees_the_admin_commands_and_options(live, tmp_path):
     os.environ["K4CM_CLIENT_DIR"] = str(admin_dir)
 
     listing = await run_cli("admin", "--help")
-    for command in ("users", "radios", "sessions", "audit", "service", "usage"):
+    for command in ("users", "radios", "sessions", "audit", "service", "usage", "probes"):
         assert command in listing.output, command
     assert "--override" in (await run_cli("schedule", "add", "--help")).output
 
@@ -193,7 +193,7 @@ async def test_the_server_refuses_a_member_whatever_the_client_shows(live):
     import httpx
 
     async with httpx.AsyncClient(base_url=live.base_url) as client:
-        for path in ("/users", "/usage", "/audit"):
+        for path in ("/users", "/usage", "/probes", "/audit"):
             response = await client.get(path, headers=live.fixture.headers("W1AW"))
             assert response.status_code == 403, path
 
@@ -226,6 +226,35 @@ async def test_admin_usage_reports_who_used_what(live, tmp_path):
 
     too_long = await run_cli("admin", "usage", "--days", "40")
     assert too_long.exit_code == 2 and "from 1 to 31" in too_long.output
+
+
+async def test_admin_probes_lists_who_was_turned_away(live, tmp_path):
+    import os
+
+    import httpx
+
+    async with httpx.AsyncClient(base_url=live.base_url) as client:
+        await client.get("/wp-login.php")
+        await client.get("/me", headers={"Authorization": "Bearer wrong"})
+
+    admin_dir = tmp_path / "admin-probes"
+    admin_dir.mkdir()
+    save_config(
+        ClientConfig(server_url=live.base_url, callsign="ADMIN", api_key=live.fixture.keys["ADMIN"]),
+        admin_dir / "config.toml",
+    )
+    os.environ["K4CM_CLIENT_DIR"] = str(admin_dir)
+
+    report = await run_cli("admin", "probes")
+    assert report.exit_code == 0, report.output
+    assert "2 attempts from 1 address" in report.output
+    assert "api: unknown path x1 (/wp-login.php)" in report.output
+    assert "api: unknown API key x1" in report.output
+    # The test client is on 127.0.0.1, where W1AW's CLI calls come from too.
+
+    as_csv = await run_cli("admin", "probes", "--csv")
+    assert as_csv.exit_code == 0, as_csv.output
+    assert as_csv.output.splitlines()[0].startswith("source,members,target,reason,attempts")
 
 
 async def test_admin_commands_with_an_admin_key(live, tmp_path):

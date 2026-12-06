@@ -112,6 +112,13 @@ of the tables backfills from `assignments` and `relay.disconnect` audit rows
 (`usage.parse_relay_disconnect` — keep that audit format or keep the parser).
 Report windows are capped at 31 days; `[usage] retention_days` prunes.
 
+`k4cm admin probes` reads `probes`: refusals counted per (hour, source,
+target, reason) by an upsert, never a row per attempt, because forwarded ports
+draw scanners. Recorded in `relay._handle` (refused links), `auth.require_user`
+(refused keys, still also audited as `auth.failed`) and an HTTP middleware in
+`create_app` (404s with no `endpoint` in the scope, i.e. no route matched).
+Pruned with the usage record.
+
 The client's `admin_gate.py` hides the admin group's contents, and options
 whose help starts with "Admin:" (on `MemberCommand` commands), from non-admins
 by asking `/me`. That is presentation only; `require_admin` is the control.

@@ -20,8 +20,8 @@ from typing import Any
 import typer
 
 from ..schedule import ScheduleError, parse_duration
+from . import probes_cli, schedule_cli, usage_cli
 from . import radio as local_radio
-from . import schedule_cli, usage_cli
 from .admin_gate import AdminGroup
 from .api import ApiError, ServerApi
 from .completion import patch_typer_zsh
@@ -45,6 +45,7 @@ app.add_typer(admin_app, name="admin")
 app.add_typer(schedule_cli.schedule_app, name="schedule")
 admin_app.command("service")(schedule_cli.service)
 admin_app.command("usage")(usage_cli.usage)
+admin_app.command("probes")(probes_cli.probes)
 
 POLL_SECONDS = 30
 

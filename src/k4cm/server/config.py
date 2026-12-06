@@ -88,8 +88,9 @@ retention = 14
 
 [usage]
 # How long the usage record ('k4cm admin usage': who used which radio, when,
-# and the traffic it carried) is kept. 0 keeps it forever. Takes effect at the
-# next server start.
+# and the traffic it carried) and the probe record ('k4cm admin probes': who
+# was turned away at the open ports) are kept. 0 keeps them forever. Takes
+# effect at the next server start.
 retention_days = 365
 
 # --- Radio inventory -------------------------------------------------------

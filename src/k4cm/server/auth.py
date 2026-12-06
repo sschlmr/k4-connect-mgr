@@ -2,7 +2,7 @@
 
 Keys are generated from the platform entropy source and only ever stored
 hashed. Repeated failures from one source address are slowed down and land in
-the audit trail.
+the audit trail, and are counted in the probe record (probes.py).
 """
 
 from __future__ import annotations
@@ -16,6 +16,8 @@ from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from ..models import User
+from .probes import API
+from .relay import normalize_addr
 
 _bearer = HTTPBearer(auto_error=False)
 
@@ -61,8 +63,8 @@ def client_address(request: Request) -> str | None:
     return request.client.host if request.client else None
 
 
-def _source_of(request: Request) -> str:
-    return client_address(request) or "unknown"
+def source_address(request: Request) -> str:
+    return normalize_addr(client_address(request)) or "unknown"
 
 
 async def require_user(
@@ -71,11 +73,12 @@ async def require_user(
 ) -> User:
     """Resolve the caller from their bearer API key."""
     manager = request.app.state.manager
-    source = _source_of(request)
+    source = source_address(request)
 
     async def reject(reason: str) -> HTTPException:
         count = manager.throttle.record_failure(source)
         manager.db.audit(source, "auth.failed", f"{reason} (attempt {count})")
+        manager.db.record_probe(source, API, reason)
         manager.logger.warning("auth failed from %s: %s (attempt %d)", source, reason, count)
         await asyncio.sleep(manager.throttle.delay_for(source))
         return HTTPException(

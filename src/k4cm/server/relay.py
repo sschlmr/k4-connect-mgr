@@ -52,6 +52,7 @@ from collections import defaultdict
 from ..models import AssignmentState, Radio
 from .config import ServerConfig
 from .db import Database
+from .probes import relay_target
 
 PUMP_CHUNK = 65536
 LAG_TICK = 0.05  # how often the timing loop checks that the event loop is on time
@@ -299,6 +300,11 @@ class RelayManager:
             refusal = f"not {assignment.callsign}'s address"
         if refusal is not None:
             self.logger.info("relay %s: refused %s (%s)", radio_id, addr, refusal)
+            if assignment is not None and refusal.startswith("not "):
+                # One reason for every session, so a scanner's tries add up.
+                self._probe(addr, radio_id, "not the session member's address", f"{assignment.callsign}'s session")
+            else:
+                self._probe(addr, radio_id, refusal)
             writer.transport.abort()
             return
 
@@ -309,6 +315,12 @@ class RelayManager:
         finally:
             self._links.get(radio_id, set()).discard(link)
             link.abort()
+
+    def _probe(self, addr: str | None, radio_id: str, reason: str, sample: str | None = None) -> None:
+        try:
+            self.db.record_probe(addr, relay_target(radio_id), reason, sample)
+        except Exception:  # counting a scanner must never break the relay
+            self.logger.exception("could not record a refused relay connection")
 
     async def _pump(self, radio: Radio, link: _Link, member_reader: asyncio.StreamReader) -> None:
         try:

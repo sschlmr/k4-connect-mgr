@@ -19,6 +19,10 @@ is opened and closed by the same statements that activate and end the
 assignment, so no path that ends a session can leave it open. When the tables
 are first created they are filled from the assignments and the relay's
 `relay.disconnect` audit rows, so the report covers history from day one.
+
+The probe record (`probes`, see probes.py) counts refused connections per hour
+and source rather than one row each, since scanners make thousands. It is
+filled from the `auth.failed` audit rows when first created.
 """
 
 from __future__ import annotations
@@ -43,6 +47,7 @@ from ..models import (
     parse_dt,
     utcnow,
 )
+from .probes import SAMPLE_MAX, hour_of, parse_auth_failure
 from .usage import parse_relay_disconnect
 
 SCHEMA = """
@@ -165,6 +170,22 @@ CREATE TABLE IF NOT EXISTS usage_links (
     bytes_down      INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_usage_links_usage ON usage_links(usage_id);
+
+-- Connections and requests turned away (scanners, mostly), counted per hour,
+-- source address, target ('api' or 'relay <radio>') and reason. sample is the
+-- latest example of what was asked for (a path, or whose session it was).
+CREATE TABLE IF NOT EXISTS probes (
+    hour       TEXT NOT NULL,
+    source     TEXT NOT NULL,
+    target     TEXT NOT NULL,
+    reason     TEXT NOT NULL,
+    attempts   INTEGER NOT NULL DEFAULT 0,
+    first_seen TEXT NOT NULL,
+    last_seen  TEXT NOT NULL,
+    sample     TEXT,
+    PRIMARY KEY (hour, source, target, reason)
+);
+CREATE INDEX IF NOT EXISTS idx_probes_last_seen ON probes(last_seen);
 """
 
 # Columns added after the first release: (table, column, declaration). Existing
@@ -276,10 +297,15 @@ class Database:
             new_usage = self._conn.execute(
                 "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'usage_sessions'"
             ).fetchone() is None
+            new_probes = self._conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'probes'"
+            ).fetchone() is None
             self._conn.executescript(SCHEMA)
             self._add_missing_columns()
             if new_usage:
                 self._backfill_usage()
+            if new_probes:
+                self._backfill_probes()
             # Links still open belong to a server that stopped without closing
             # them: they ended no later than they were last seen.
             self._conn.execute(
@@ -336,6 +362,15 @@ class Database:
                 ),
             )
             self._conn.execute("UPDATE usage_sessions SET metered = 1 WHERE id = ?", (session["id"],))
+
+    def _backfill_probes(self) -> None:
+        """Fill the probe record from the `auth.failed` audit rows. Relay
+        refusals were only logged before, so they start now."""
+        for audit in self._conn.execute(
+            "SELECT * FROM audit WHERE action = 'auth.failed' ORDER BY id"
+        ).fetchall():
+            self._add_probe(audit["actor"], "api", parse_auth_failure(audit["detail"]), None,
+                            parse_dt(audit["timestamp"]))
 
     def _add_missing_columns(self) -> None:
         for table, column, declaration in ADDED_COLUMNS:
@@ -969,6 +1004,66 @@ class Database:
                 "DELETE FROM usage_sessions WHERE ended_at IS NOT NULL AND ended_at < ?",
                 (isoformat(before),),
             )
+            self._conn.commit()
+        return cur.rowcount
+
+    # -- probe record ------------------------------------------------------
+
+    def record_probe(
+        self, source: str | None, target: str, reason: str, sample: str | None = None,
+        at: datetime | None = None,
+    ) -> None:
+        """Count one refused connection or request from `source`."""
+        with self._lock:
+            self._add_probe(source or "unknown", target, reason, sample, at or utcnow())
+            self._conn.commit()
+
+    def _add_probe(self, source: str, target: str, reason: str, sample: str | None, at: datetime) -> None:
+        when = isoformat(at)
+        self._conn.execute(
+            "INSERT INTO probes (hour, source, target, reason, attempts, first_seen, last_seen, sample)"
+            " VALUES (?, ?, ?, ?, 1, ?, ?, ?)"
+            " ON CONFLICT (hour, source, target, reason) DO UPDATE SET attempts = attempts + 1,"
+            " last_seen = excluded.last_seen, sample = COALESCE(excluded.sample, sample)",
+            (isoformat(hour_of(at)), source, target, reason, when, when,
+             sample[:SAMPLE_MAX] if sample else None),
+        )
+
+    def probes_between(self, start: datetime, end: datetime, source: str | None = None) -> list[dict]:
+        """Probe rows seen in [start, end], hour by hour."""
+        clauses = ["last_seen >= ?", "first_seen <= ?"]
+        params: list = [isoformat(start), isoformat(end)]
+        if source:
+            clauses.append("source = ?")
+            params.append(source.strip())
+        with self._lock:
+            return [
+                dict(r) for r in self._conn.execute(
+                    f"SELECT * FROM probes WHERE {' AND '.join(clauses)} ORDER BY hour, source", params
+                ).fetchall()
+            ]
+
+    def member_addresses(self, addresses: list[str]) -> dict[str, list[str]]:
+        """Which members have used each of `addresses` (to reach the API or a
+        relayed radio), so their refusals are not mistaken for a scanner's."""
+        if not addresses:
+            return {}
+        found: dict[str, set[str]] = {}
+        marks = ",".join("?" * len(addresses))
+        with self._lock:
+            rows = self._conn.execute(
+                f"SELECT DISTINCT client_addr AS addr, callsign FROM assignments WHERE client_addr IN ({marks})"
+                f" UNION SELECT DISTINCT l.from_addr, s.callsign FROM usage_links l"
+                f" JOIN usage_sessions s ON s.id = l.usage_id WHERE l.from_addr IN ({marks})",
+                [*addresses, *addresses],
+            ).fetchall()
+        for row in rows:
+            found.setdefault(row["addr"], set()).add(row["callsign"])
+        return {addr: sorted(calls) for addr, calls in found.items()}
+
+    def prune_probes(self, before: datetime) -> int:
+        with self._lock:
+            cur = self._conn.execute("DELETE FROM probes WHERE last_seen < ?", (isoformat(before),))
             self._conn.commit()
         return cur.rowcount
 

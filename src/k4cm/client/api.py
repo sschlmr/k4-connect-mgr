@@ -202,6 +202,10 @@ class ServerApi:
         params = {k: v for k, v in wanted.items() if v}
         return self._request("GET", "/usage", params=params)
 
+    def probes(self, start: str | None = None, end: str | None = None, source: str | None = None) -> dict:
+        wanted = {"start": start, "end": end, "source": source}
+        return self._request("GET", "/probes", params={k: v for k, v in wanted.items() if v})
+
     def audit(self, hours: float | None = None, actor: str | None = None, limit: int = 200) -> list:
         params: dict[str, Any] = {"limit": limit}
         if hours:
