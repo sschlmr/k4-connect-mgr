@@ -81,8 +81,10 @@ def test_open_writes_the_page_and_opens_it(tmp_path, monkeypatch):
 
 
 def test_help_groups_the_commands_most_used_first():
+    import re
+
     result = CliRunner().invoke(app, ["--help"], env={"COLUMNS": "100"})
-    text = result.output
+    text = re.sub(r"\x1b\[[0-9;]*m", "", result.output)  # CI forces colour
     panels = [text.index(f"─ {name} ") for name in ("Control", "Monitoring", "Info", "Administration")]
     assert panels == sorted(panels)
     control = text[panels[0]:panels[1]]
