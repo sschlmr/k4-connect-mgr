@@ -185,6 +185,12 @@ k4cm --version              this client's version and the server's
 and when a queued radio is offered to you; Ctrl-C stops watching without
 affecting the session.
 
+**QK4** (a software K4/0, including on iPhone and iPad) works today:
+`k4cm request <radio> --no-connect`, then in QK4 tick **Use TLS (Encrypted)**,
+set the port to the radio's public port and enter the session password as the
+PSK. It must share an internet connection with the computer running k4cm. The
+guide's "Using QK4 instead of a panel" has the details.
+
 ### Administration
 
 Every member can see that `k4cm admin` exists, but only a member whose key is

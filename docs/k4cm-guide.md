@@ -227,6 +227,31 @@ Connect your panel manually with these details:
 
 Enter them in your panel's remote-connection settings and connect. The password works for this session only, and the station still admits only the address your computer is using. Use **Disconnect** on the panel and then `k4cm release` when you're done.
 
+### Using QK4 instead of a panel
+
+[QK4](https://github.com/mikeg-dal/QK4) is a software K4/0 for Windows, macOS, Linux, iPhone and iPad. It works with the station today, but k4cm can't drive it the way it drives a hardware panel. You take the radio with k4cm and enter the connection details in QK4 by hand. (Tested with QK4 on a Mac, December 2026.)
+
+1. **Take the radio without driving a panel:**
+   ```
+   k4cm request k4-1 --no-connect
+   ```
+   It prints the host, port and password. Leave it running: the watcher keeps your address current with the station and gives you the end-of-session warning.
+2. **In QK4's Server Manager** (globe icon), add or edit an entry:
+   - **Host:** `mh01.net`
+   - **Use TLS (Encrypted): ticked.** Tick it *before* setting the port, because ticking it resets the port to 9204.
+   - **Port:** the port k4cm printed: **27201** for K4-1, **27211** for K4-2. Never 9204 or 9205.
+   - **Password (PSK):** the password k4cm printed. It is new for every session, so update it each time.
+   - **ID** (identity): leave empty.
+3. **Connect within 5 minutes.** If nothing is connected for 5 minutes, the station hands the radio back.
+4. **When you're done**, disconnect in QK4, then `k4cm release`. Whatever ends the session, the station cuts QK4 off within a few seconds, as it does a panel.
+
+Things to know:
+
+- **QK4 must use the same internet connection as the computer running k4cm.** The station admits only the address k4cm reaches it from. An iPhone or iPad on your home Wi-Fi works with k4cm on a computer on the same Wi-Fi. On cellular or someone else's Wi-Fi it is turned away.
+- **With TLS not ticked, the station drops QK4 at once.** QK4 then just says *the remote host closed the connection*, with no hint about TLS.
+- QK4's own CAT server (port 9299, for loggers and WSJT-X) is unaffected and works as usual. It can't take or release a station radio.
+- If your hardware panel is also set up in k4cm, the watcher sends it a disconnect when the session ends. That does no harm if it's idle.
+
 ### Troubleshooting
 
 | Message | What to do |
@@ -237,6 +262,7 @@ Enter them in your panel's remote-connection settings and connect. The password 
 | Server can't be contacted | Check your internet connection and that the URL is `https://mh01.net:8443`. If it still fails, the station may be down |
 | `cannot talk to your local radio at 192.168.x.x:9200` | Check the panel is on, on your home network, at the address you gave `k4cm config` (it may have changed), CAT port 9200. The radio is handed back automatically; request it again once the panel answers |
 | `your radio did not connect ... within 12 seconds` | The station never saw the panel arrive: panel and computer reach the internet differently (VPN, hotspot, a second router); outbound ports 27201 and 27211 to mh01.net are blocked; or the central radio is off (check REACHABLE in `k4cm status`) |
+| QK4: *the remote host closed the connection* | Tick **Use TLS (Encrypted)** in QK4, then set the port back to 27201 or 27211 (ticking TLS resets it). Also check that the password is from this session and QK4 is on the same internet connection as k4cm. See Using QK4 instead of a panel |
 | `<radio> is disabled by the administrator` | The radio is out of service. Try the other one |
 | `you already have ... assigned; release it first` | `k4cm status` shows it; `k4cm release` ends it |
 | `Your local radio: connected (or connecting) to a remote K4` with no session | The panel is still linked from an earlier attempt, or connecting elsewhere. Press **Disconnect** on the panel |
