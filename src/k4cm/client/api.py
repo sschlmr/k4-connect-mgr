@@ -1,7 +1,7 @@
 """HTTPS calls to the central server, authenticated with the user's API key.
 
-Trust is anchored on the pinned certificate saved by `k4cm config`, not the
-public CA set.
+Trust is the public CA set plus the certificate pinned by `k4cm config`, if
+any (see `config.trust_context`).
 """
 
 from __future__ import annotations
@@ -11,7 +11,7 @@ from urllib.parse import urlparse
 
 import httpx
 
-from .config import ClientConfig, check_transport
+from .config import ClientConfig, check_transport, trust_context
 
 
 class ApiError(Exception):
@@ -36,13 +36,7 @@ class ServerApi:
         parsed = urlparse(self.config.server_url)
         if parsed.scheme != "https":
             return False  # localhost development only; check_transport enforced this
-        cert = self.config.cert_path
-        if cert.exists():
-            return str(cert)
-        raise ApiError(
-            f"no pinned server certificate at {cert}. Run 'k4cm config' to fetch and "
-            "confirm the server's certificate fingerprint."
-        )
+        return trust_context(self.config)
 
     def _request(self, method: str, path: str, **kwargs) -> Any:
         headers = {"Authorization": f"Bearer {self.config.api_key}"}
@@ -57,11 +51,19 @@ class ServerApi:
             # httpx wraps certificate failures inside ConnectError, so check the
             # cause chain before falling back to a plain connectivity message.
             if _is_certificate_error(e):
-                raise ApiError(
-                    "the server's certificate does not match the one pinned on this machine. "
-                    "If the administrator rotated it, re-run 'k4cm config'; otherwise stop "
-                    f"and investigate. ({e})"
-                ) from e
+                if self.config.cert_path.exists():
+                    message = (
+                        "the server's certificate does not match the one pinned on this machine "
+                        "and is not publicly issued for this server. If the administrator changed "
+                        "it, re-run 'k4cm config'; otherwise stop and investigate."
+                    )
+                else:
+                    message = (
+                        "the server's certificate is not publicly issued for this server and none "
+                        "is pinned on this machine. Run 'k4cm config' to fetch it and confirm its "
+                        "fingerprint with your administrator."
+                    )
+                raise ApiError(f"{message} ({e})") from e
             if isinstance(e, httpx.ConnectError):
                 raise ApiError(f"cannot reach the server at {self.config.server_url}: {e}") from e
             raise ApiError(f"request to the server failed: {e}") from e

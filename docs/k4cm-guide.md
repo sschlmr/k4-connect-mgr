@@ -34,7 +34,7 @@ The site server runs on one Windows PC on the radios' LAN. You install it once, 
 
 1. Run `k4cm-server-setup.exe` from the [Releases page](https://github.com/sschlmr/k4-connect-mgr/releases/latest). It installs to `Program Files\K4 Connect Manager`, adds the VC++ runtime if missing, and registers two Task Scheduler jobs: start at boot, and a watchdog that probes `/health` every 5 minutes and relaunches the server if it doesn't answer.
 2. Run `k4cm-server init`. It creates `server.toml` and the database, generates a self-signed TLS certificate, prints its SHA-256 fingerprint, and creates the admin account, printing its API key once.
-3. **Publish the fingerprint to members.** Their client asks them to confirm it at setup.
+3. **Publish the fingerprint to members.** Their client asks them to confirm it at setup. A site using a publicly issued certificate (Let's Encrypt; see the README) has no fingerprint to publish.
 
 Site data lives in `C:\ProgramData\k4cm\`: `server.toml`, `k4cm.db`, `tls\`, `logs\`, `backups\`. Reinstalls and upgrades never overwrite it.
 
@@ -121,7 +121,7 @@ Admin commands run from any client configured with the admin key.
 - **Logs**: `C:\ProgramData\k4cm\logs\k4cm-server.log`, rotated. A failed start is logged as `cannot start: ...`. `watchdog.log` records each restart.
 - **Backups**: nightly by SQLite's online backup API, safe while running. Point `[backup] directory` at a share for off-machine copies. To restore, stop the scheduled task, replace `k4cm.db`, start it again.
 - **Health**: `GET /health` needs no authentication and exposes no data.
-- **Certificate rotation**: every client fails loudly until its member re-runs `k4cm config`. Rotate deliberately and announce the new fingerprint.
+- **Certificate rotation**: with a self-signed certificate, every client fails loudly until its member re-runs `k4cm config`. Rotate deliberately and announce the new fingerprint. A publicly issued certificate renews by itself; the server serves the new files without a restart and warns in the log if one gets within 14 days of expiry.
 - **Diagnosing dropped links**: `k4cm admin audit` records each relayed link's end as `relay.disconnect`: how long it lasted, which side closed it first, and the bytes and last data from each side. A K4 hangs up on a client silent for about 10 s, so "radio closed the link" with the member's last data about 10 s before means the member's internet path died; the radio closing while the member was still sending points at the radio or the site LAN. `relay.unreachable` means the server could not reach the radio's remote port at all.
 - **Relay latency**: `scripts/relay_latency.py` on the server PC measures what the relay adds (about 0.25 ms per round trip on a Mac).
 
@@ -132,7 +132,7 @@ Members install the client, run `k4cm config` once, then `k4cm request <radio>` 
 ### Before you start
 
 - **Callsign and API key** from the administrator. Treat the key like a password.
-- **The server's certificate fingerprint**, also from the administrator.
+- **The server's certificate fingerprint**, also from the administrator, if the station uses a self-signed certificate.
 - **Your panel's IP address and CAT port** (normally 9200). Give it a DHCP reservation so it doesn't change.
 - **Computer and panel on the same internet connection.** The station admits a panel only from the address your computer uses to reach the server, so a hotspot or work VPN won't work.
 
@@ -140,7 +140,7 @@ Members install the client, run `k4cm config` once, then `k4cm request <radio>` 
 
 1. Install `k4cm-client-setup.exe` (Windows), `k4cm-client-<version>.pkg` (Mac) or the Linux tarball from the [Releases page](https://github.com/sschlmr/k4-connect-mgr/releases/latest). Unsigned-installer warnings are expected; choose Keep / Run anyway, or Open Anyway in macOS Privacy & Security.
 2. Open a new terminal and run `k4cm config`. Answer: server URL (`https://mh01.net:8443`), callsign, API key, panel address, panel CAT port.
-3. Compare the fingerprint it shows with the published one, character for character, and answer `y` only if they match. That certificate is pinned and becomes the only one k4cm accepts.
+3. If it says the certificate is publicly issued, there is nothing to check. Otherwise compare the fingerprint it shows with the published one, character for character, and answer `y` only if they match. That certificate is pinned, and k4cm then accepts only it or a publicly issued certificate for the server's name.
 4. Optional: `k4cm --install-completion` for Tab completion.
 
 Windows may warn because the installer is not code-signed. In Edge choose **⋯ → Keep → Show more → Keep anyway**, and when it runs **More info → Run anyway**. On a Mac, if the package is blocked, open **System Settings → Privacy & Security** and click **Open Anyway**. Installing a newer version over an older one keeps your settings.
@@ -258,7 +258,8 @@ Things to know:
 | --- | --- |
 | `config is incomplete ... Run 'k4cm config'` | k4cm isn't set up on this computer, or a setting is missing. Run `k4cm config` |
 | `invalid or missing API key` | The key is wrong or has been replaced. Paste the current key with `k4cm config`. Repeated bad keys make the server answer more and more slowly for a while |
-| `certificate does not match` | If the administrator announced a new certificate, run `k4cm config`, compare the fingerprint and accept it. If nobody announced a change, don't accept it; tell the administrator |
+| `certificate does not match` | If the administrator announced a new certificate, run `k4cm config`, compare the fingerprint and accept it. If nobody announced a change, don't accept it; tell the administrator. If the station has moved to a publicly issued certificate, update k4cm |
+| `certificate is not publicly issued ... none is pinned` | Run `k4cm config` and confirm the fingerprint with the administrator |
 | Server can't be contacted | Check your internet connection and that the URL is `https://mh01.net:8443`. If it still fails, the station may be down |
 | `cannot talk to your local radio at 192.168.x.x:9200` | Check the panel is on, on your home network, at the address you gave `k4cm config` (it may have changed), CAT port 9200. The radio is handed back automatically; request it again once the panel answers |
 | `your radio did not connect ... within 12 seconds` | The station never saw the panel arrive: panel and computer reach the internet differently (VPN, hotspot, a second router); outbound ports 27201 and 27211 to mh01.net are blocked; or the central radio is off (check REACHABLE in `k4cm status`) |
@@ -436,7 +437,7 @@ The client controls sessions over HTTPS; the panel's remote link runs through th
 ### Client layout
 
 - `main.py`: Typer commands plus the session watcher (`_watch_loop`), which polls `/assignments/current` and handles the expiry warning and queue offers.
-- **Trust is a pinned self-signed certificate.** `ServerApi._verify()` passes the saved PEM to httpx as the only CA. `_is_certificate_error` walks the exception chain, since httpx buries `ssl.SSLError` inside `ConnectError`. `check_transport` refuses plain `http://` except to localhost.
+- **Trust is the public CA set plus a pinned certificate.** `ServerApi._verify()` uses `config.trust_context`: certifi's CAs plus the PEM saved by `k4cm config`, if any, hostname always checked. `k4cm config` skips pinning, and removes an old pin, when the server is publicly trusted. `_is_certificate_error` walks the exception chain, since httpx buries `ssl.SSLError` inside `ConnectError`. `check_transport` refuses plain `http://` except to localhost.
 - `radio.py` drives the member's panel with `RRT...;` and `RRN;`. The panel's own `CC;` is no evidence: a K4/0 reads `CC-1` for about 10 s after any `RRT`, and refuses a wrong password silently. So `_connect` confirms with `GET /assignments/current/link`, which reads the central radio's client count, and fails after `CONNECT_TIMEOUT`.
 - `calendar.py`: a 127.0.0.1 server passing calls through `ServerApi`. API calls need the per-run page token and our own Host header, which keeps other sites and DNS rebinding out. The page is a string in `calendar_page.py` so installers need no data files.
 

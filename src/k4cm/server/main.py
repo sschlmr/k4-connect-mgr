@@ -101,11 +101,15 @@ def init(
         tls.generate_self_signed(cert_path, key_path, names)
         typer.echo(f"Generated certificate for {', '.join(names)}: {cert_path}")
 
-    typer.echo(f"Certificate SHA-256 fingerprint:\n  {tls.fingerprint(cert_path)}")
-    typer.secho(
-        "Publish that fingerprint to your users — their client asks them to confirm it.",
-        fg=typer.colors.YELLOW,
-    )
+    if tls.is_self_signed(cert_path):
+        typer.echo(f"Certificate SHA-256 fingerprint:\n  {tls.fingerprint(cert_path)}")
+        typer.secho(
+            "Publish that fingerprint to your users — their client asks them to confirm it.",
+            fg=typer.colors.YELLOW,
+        )
+    else:
+        typer.echo(f"Certificate: {tls.describe(cert_path)}")
+        typer.echo("Publicly issued: clients accept it without a fingerprint to confirm.")
 
     if db.count_admins() == 0:
         callsign = admin or typer.prompt("Callsign for the admin account")
@@ -129,7 +133,10 @@ def run(
     no_tls: bool = typer.Option(False, "--no-tls", help="Serve plain HTTP (development only)"),
 ) -> None:
     """Run the API server."""
+    import ssl
+
     import uvicorn
+    from uvicorn import config as uvicorn_config
 
     from .app import create_app
 
@@ -153,7 +160,6 @@ def run(
 
     try:
         db = Database(config.database_path)
-        application = create_app(config, db, logger)
     except Exception:
         logger.exception("cannot start: could not open %s", config.database_path)
         raise typer.Exit(code=1) from None
@@ -161,8 +167,40 @@ def run(
     scheme = "http" if no_tls else "https"
     bind_host = host or config.server.host
     bind_port = port or config.server.port
+    try:
+        # Created before uvicorn starts so the reloader can attach to the
+        # context it will listen with; load() also builds that context.
+        application = create_app(config, db, logger)
+        server_config = uvicorn.Config(application, host=bind_host, port=bind_port, log_config=None, **ssl_args)
+        server_config.load()
+    except ssl.SSLError as e:
+        logger.error("cannot start: TLS certificate or key unusable (%s): %s", config.tls_cert_path, e)
+        raise typer.Exit(code=2) from None
+    except Exception:
+        logger.exception("cannot start: could not set up the server")
+        raise typer.Exit(code=1) from None
+
+    if server_config.ssl is not None:
+        application.state.tls_reloader = tls.CertificateReloader(
+            server_config.ssl,
+            config.tls_cert_path,
+            config.tls_key_path,
+            factory=lambda cert, key: uvicorn_config.create_ssl_context(
+                certfile=cert,
+                keyfile=key,
+                password=None,
+                ssl_version=server_config.ssl_version,
+                cert_reqs=server_config.ssl_cert_reqs,
+                ca_certs=None,
+                ciphers=server_config.ssl_ciphers,
+            ),
+            db=db,
+            logger=logger,
+        )
+        logger.info("TLS certificate: %s", tls.describe(config.tls_cert_path))
+
     logger.info("serving on %s://%s:%s", scheme, bind_host, bind_port)
-    uvicorn.run(application, host=bind_host, port=bind_port, log_config=None, **ssl_args)
+    uvicorn.Server(server_config).run()
 
 
 @app.command()
@@ -216,6 +254,12 @@ def fingerprint(data_dir: Path = _data_dir_option()) -> None:
         typer.secho(f"No certificate at {config.tls_cert_path}", fg=typer.colors.RED, err=True)
         raise typer.Exit(code=1)
     typer.echo(tls.fingerprint(config.tls_cert_path))
+    if not tls.is_self_signed(config.tls_cert_path):
+        typer.echo(
+            f"({tls.describe(config.tls_cert_path)}.\n Publicly issued: members need not confirm it, "
+            "and it changes at every renewal.)",
+            err=True,
+        )
 
 
 def main() -> None:

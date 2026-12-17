@@ -67,7 +67,8 @@ k4cm-server init
 This creates the config and database, generates a self-signed TLS certificate,
 prints its SHA-256 fingerprint, and creates the admin account, printing its API
 key once. **Publish that fingerprint to your users** — their client asks them to
-confirm it.
+confirm it. (With a publicly issued certificate, below, there is nothing to
+publish.)
 
 Add your radios to `C:\ProgramData\k4cm\server.toml`:
 
@@ -116,6 +117,60 @@ If members reach the site over a VPN instead, set `public_host` to the server
 PC's LAN address. The installer adds a Windows Firewall rule for the server
 program, which covers the API and every relay port.
 
+#### A publicly issued certificate (Let's Encrypt)
+
+Optional, and needed for anything a member opens in a phone's browser: Safari
+will not accept the self-signed certificate without a configuration profile.
+A [Let's Encrypt](https://letsencrypt.org/) certificate for `mh01.net` is
+trusted by every browser and by the client without a fingerprint. It is
+obtained by proving control of the domain through a DNS record, so no extra
+port is opened. On the Windows server PC, with Cloudflare hosting the DNS:
+
+1. **Cloudflare API token.** In Cloudflare, *My Profile → API Tokens → Create
+   Token*, template *Edit zone DNS*, zone resources *Include → Specific zone →
+   mh01.net*. Whoever holds this token can get certificates for the domain:
+   scope it to that one zone, and keep it only in win-acme's settings.
+2. **Keep the `mh01.net` record "DNS only"** (grey cloud). Cloudflare's proxy
+   would replace the server's certificate and cannot carry the relay ports.
+3. **win-acme.** Download it from [win-acme.com](https://www.win-acme.com/)
+   together with its Cloudflare validation plugin, unzipped into the same
+   folder. In an administrator prompt:
+
+   ```
+   wacs.exe --source manual --host mh01.net --validation cloudflare ^
+     --cloudflareapitoken <token> --store pemfiles ^
+     --pemfilespath C:\ProgramData\k4cm\tls --installation none
+   ```
+
+   (If your win-acme version names an option differently, `wacs.exe --help`
+   lists them; its interactive menu offers the same choices.) It writes PEM
+   files named after the host into `C:\ProgramData\k4cm\tls` and adds its own
+   Task Scheduler job that renews about every 60 days.
+4. **Point the server at the files** in `server.toml`, using the names win-acme
+   wrote (the certificate-plus-chain file, and the key):
+
+   ```toml
+   [server]
+   tls_cert = "tls/mh01.net-chain.pem"
+   tls_key  = "tls/mh01.net-key.pem"
+   ```
+
+   and restart the server once (end the server task; the watchdog relaunches
+   it). The log's `TLS certificate:` line names the issuer and expiry.
+
+After that, renewals need nothing: the server checks the files every five
+minutes and serves new ones to new connections without a restart, so live
+relayed links are not cut (`tls.reloaded` in the audit). A renewal caught
+half-written is retried at the next check while the old certificate stays in
+service. If the certificate gets within 14 days of expiry the log warns daily
+that the renewal task (or its token) has stopped working.
+
+**Order of the switch.** Clients from 0.3.0 accept either a publicly issued
+certificate or the one pinned at setup, so members who update first notice
+nothing; `k4cm config` then removes their old pin. An older client knows only
+its pin and reports "certificate does not match" until updated. Members keep
+`https://mh01.net:8443` as the server URL.
+
 A radio without `relay_port` is connected to directly. That works, but ending a
 session then only stops *new* connections; a member who is connected stays on
 until they disconnect. Use `relay_port` for every radio members reach from the
@@ -131,9 +186,11 @@ k4cm config
 ```
 
 It asks for the server URL, your callsign, and the API key your administrator
-issued, fetches the server's certificate, and shows you its fingerprint to
-confirm against the published one. The confirmed certificate is pinned and
-becomes the only certificate this machine will accept from the server.
+issued, then checks the server's certificate. If it is publicly issued (Let's
+Encrypt) there is nothing to confirm. If it is self-signed, it shows you its
+fingerprint to confirm against the published one, and the confirmed
+certificate is pinned: this machine then accepts that certificate or a
+publicly issued one for the server's name, and nothing else.
 
 Tab completion is optional: `k4cm --install-completion`, then open a new
 terminal. **On a Mac using bash**, it writes the setup to `~/.bashrc`, which
@@ -383,9 +440,11 @@ from the internet with a publicly trusted certificate.
   refreshed on every poll, so a home address that changes mid-session is
   picked up within the watcher's polling interval. The radio's own password is
   still required behind the relay.
-- Trust is a pinned self-signed certificate, confirmed by fingerprint at setup.
-  If the certificate changes, every call fails loudly until the user re-runs
-  `k4cm config` — rotate deliberately and tell your users.
+- Trust is a publicly issued certificate for the server's name, or a
+  self-signed one pinned by fingerprint at setup; the hostname is always
+  checked. A self-signed certificate that changes makes every call fail loudly
+  until the user re-runs `k4cm config` — rotate deliberately and tell your
+  users. A public certificate renews without anyone noticing.
 - API keys are stored hashed (SHA-256); passwords and keys come from the
   platform entropy source via Python's `secrets`. There is no seed anywhere,
   deliberately.

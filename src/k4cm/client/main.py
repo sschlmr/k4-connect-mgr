@@ -35,6 +35,8 @@ from .config import (
     fetch_server_certificate,
     load_config,
     pinned_fingerprint,
+    publicly_trusted,
+    remove_pinned_certificate,
     save_config,
     save_pinned_certificate,
 )
@@ -221,7 +223,12 @@ def config() -> None:
 
 
 def _pin_certificate(config: ClientConfig) -> None:
-    typer.echo("\nFetching the server's TLS certificate…")
+    typer.echo("\nChecking the server's TLS certificate…")
+    if publicly_trusted(config.server_url):
+        ok("The server's certificate is publicly issued for this server: nothing to confirm.")
+        if remove_pinned_certificate(config):
+            typer.echo("Removed the previously pinned certificate; it is no longer needed.")
+        return
     try:
         pem, fingerprint = fetch_server_certificate(config.server_url)
     except ConfigError as e:

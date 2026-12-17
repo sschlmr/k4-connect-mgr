@@ -114,12 +114,19 @@ def create_app(
         if background:
             monitor.start()
             backups.start()
+            # Set by `k4cm-server run` once uvicorn's TLS context exists.
+            tls_reloader = getattr(app.state, "tls_reloader", None)
+            if tls_reloader is not None:
+                tls_reloader.start()
         try:
             yield
         finally:
             if background:
                 await monitor.stop()
                 await backups.stop()
+                tls_reloader = getattr(app.state, "tls_reloader", None)
+                if tls_reloader is not None:
+                    await tls_reloader.stop()
             await manager.relay.stop()
             logger.info("k4cm server stopped")
 

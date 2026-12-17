@@ -1,8 +1,12 @@
-"""Client configuration and server-certificate pinning.
+"""Client configuration and server-certificate trust.
 
-The client trusts exactly one certificate — the pinned copy saved during
-`k4cm config` — rather than the public CA set, so a self-signed server
-certificate works and a swapped certificate fails loudly.
+A site serves either a self-signed certificate or a publicly issued one (Let's
+Encrypt). The client accepts the public CA set (certifi's, the same bundle
+httpx uses) plus the certificate pinned during `k4cm config`, if any, with the
+hostname always checked. Both at once is what lets a site move from
+self-signed to public without breaking members who pinned the old one; once
+the server's certificate is publicly trusted, `k4cm config` drops the pin
+rather than keeping a second trust anchor around.
 """
 
 from __future__ import annotations
@@ -145,7 +149,50 @@ def save_config(config: ClientConfig, path: Path | None = None) -> Path:
     return path
 
 
-# -- certificate pinning ---------------------------------------------------
+# -- certificate trust -----------------------------------------------------
+
+
+def public_ca_file() -> str:
+    """The public CA bundle. A function so tests can stand in their own CA."""
+    import certifi
+
+    return certifi.where()
+
+
+def trust_context(config: ClientConfig) -> ssl.SSLContext:
+    """Public CAs plus the pinned certificate, if one is saved."""
+    ctx = ssl.create_default_context(cafile=public_ca_file())
+    if config.cert_path.exists():
+        ctx.load_verify_locations(cafile=str(config.cert_path))
+    return ctx
+
+
+def publicly_trusted(server_url: str, timeout: float = 10.0) -> bool:
+    """True when the server's certificate is valid for its hostname under the
+    public CAs alone, so there is nothing for the member to confirm."""
+    import socket
+
+    parsed = urlparse(server_url)
+    host, port = parsed.hostname, parsed.port or 443
+    if not host:
+        return False
+    ctx = ssl.create_default_context(cafile=public_ca_file())
+    try:
+        with (
+            socket.create_connection((host, port), timeout=timeout) as sock,
+            ctx.wrap_socket(sock, server_hostname=host),
+        ):
+            return True
+    except (OSError, ssl.SSLError):
+        return False
+
+
+def remove_pinned_certificate(config: ClientConfig) -> bool:
+    try:
+        config.cert_path.unlink()
+        return True
+    except FileNotFoundError:
+        return False
 
 
 def fingerprint_of_pem(pem: str) -> str:

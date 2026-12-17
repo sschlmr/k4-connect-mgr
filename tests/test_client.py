@@ -118,16 +118,6 @@ def test_fingerprint_is_sha256_of_the_der_certificate(tmp_path):
     assert fingerprint == tls.fingerprint(cert_path)
 
 
-def test_no_pinned_certificate_is_a_clear_error(tmp_path):
-    from k4cm.client.api import ApiError, ServerApi
-
-    config = ClientConfig(
-        server_url="https://mh01.net", callsign="W1AW", api_key="k", path=tmp_path / "config.toml"
-    )
-    with pytest.raises(ApiError, match="k4cm config"):
-        ServerApi(config).health()
-
-
 # -- local radio control ---------------------------------------------------
 
 

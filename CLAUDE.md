@@ -160,6 +160,12 @@ fixtures rely on this. The relay is started by the app's lifespan regardless (it
 loop, and relayed radios are unreachable without it). `tests/test_relay.py` drives
 `manager.relay.sync()` directly.
 
+`tls.py`: `k4cm-server run` builds uvicorn's `Config` and calls `load()` itself so
+`CertificateReloader` can attach to the listening `SSLContext`. Renewed files go into a
+*fresh* context handed to each handshake by the listening context's `sni_callback`, never
+loaded into the live one (OpenSSL keeps one cert per key type, so an ECDSA renewal over RSA
+would leave the old cert served). Started from the lifespan via `app.state.tls_reloader`.
+
 `power.py`: powering *off* is CAT (`PS0;`), but powering *on* cannot be done in software —
 a K4 accepts no commands while off and has no Wake-on-LAN — so it is delegated to a shell
 command or an HTTP call against a PDU/relay under `[radios.power]`.
@@ -171,10 +177,12 @@ command or an HTTP call against a PDU/relay under `[radios.power]`.
 (accept / extend / release) and a queued radio being offered. `request` runs the watcher
 inline unless `--no-watch`.
 
-Trust is a **pinned self-signed certificate**, not the public CA set: `k4cm config` fetches
-the server cert, shows its fingerprint for the user to confirm against what the admin
-published, and saves it next to `config.toml`; `ServerApi._verify()` passes that file to
-httpx as the only acceptable CA. `_is_certificate_error` walks the exception chain because
+Trust is the **public CA set plus a pinned certificate** (`config.trust_context`):
+certifi's CAs, plus the cert `k4cm config` saved next to `config.toml` after the user
+confirmed its fingerprint, hostname always checked. Both at once lets a site move from
+self-signed to Let's Encrypt without breaking existing pins; `k4cm config` skips pinning
+(and deletes an old pin) when `publicly_trusted` says the server needs none. Tests stand in
+a local CA by monkeypatching `config.public_ca_file`. `_is_certificate_error` walks the exception chain because
 httpx buries `ssl.SSLError` inside `ConnectError` — a mismatch must produce the
 "certificate does not match" message, not a generic connectivity error. `check_transport`
 refuses plain `http://` to anything but localhost.
