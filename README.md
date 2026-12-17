@@ -132,20 +132,28 @@ port is opened. On the Windows server PC, with Cloudflare hosting the DNS:
    scope it to that one zone, and keep it only in win-acme's settings.
 2. **Keep the `mh01.net` record "DNS only"** (grey cloud). Cloudflare's proxy
    would replace the server's certificate and cannot carry the relay ports.
-3. **win-acme.** Download it from [win-acme.com](https://www.win-acme.com/)
-   together with its Cloudflare validation plugin, unzipped into the same
-   folder. In an administrator prompt:
+3. **win-acme** (now also published as *simple-acme*; the program is still
+   `wacs.exe`). Download the x64 "pluggable" build from
+   [win-acme.com](https://www.win-acme.com/) or
+   [simple-acme.com](https://simple-acme.com/) together with its Cloudflare
+   validation plugin. Unblock both zips (*Properties → Unblock*) and extract
+   both into one permanent folder, such as `C:\Program Files\win-acme`, not
+   Downloads: the renewal task runs `wacs.exe` from wherever it was set up.
+   In an administrator prompt in that folder:
 
    ```
-   wacs.exe --source manual --host mh01.net --validation cloudflare ^
-     --cloudflareapitoken <token> --store pemfiles ^
-     --pemfilespath C:\ProgramData\k4cm\tls --installation none
+   .\wacs.exe --baseuri https://acme-v02.api.letsencrypt.org/ --accepttos --source manual --host mh01.net --validation cloudflare --cloudflareapitoken <token> --store pemfiles --pemfilespath C:\ProgramData\k4cm\tls --installation none
    ```
 
-   (If your win-acme version names an option differently, `wacs.exe --help`
-   lists them; its interactive menu offers the same choices.) It writes PEM
-   files named after the host into `C:\ProgramData\k4cm\tls` and adds its own
-   Task Scheduler job that renews about every 60 days.
+   Keep it on one line: it then works in both PowerShell and cmd (a `^` line
+   break works only in cmd). `--baseuri` selects Let's Encrypt, since recent
+   versions default to ZeroSSL; `--accepttos` accepts that CA's subscriber
+   agreement. Type the token in only here, never into notes or chat; if it
+   leaks, roll it in Cloudflare. (If your version names an option
+   differently, `wacs.exe --help` lists them; its interactive menu offers the
+   same choices.) It writes PEM files named after the host into
+   `C:\ProgramData\k4cm\tls` and adds its own Task Scheduler job that renews
+   about every 60 days.
 4. **Point the server at the files** in `server.toml`, using the names win-acme
    wrote (the certificate-plus-chain file, and the key):
 
