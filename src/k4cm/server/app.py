@@ -130,7 +130,16 @@ def create_app(
             await manager.relay.stop()
             logger.info("k4cm server stopped")
 
-    app = FastAPI(title="K4 Connect Manager", version=__version__, lifespan=lifespan)
+    # No /docs, /redoc or /openapi.json: nothing of ours uses them, and on a
+    # port open to the internet they only describe the API to scanners.
+    app = FastAPI(
+        title="K4 Connect Manager",
+        version=__version__,
+        lifespan=lifespan,
+        docs_url=None,
+        redoc_url=None,
+        openapi_url=None,
+    )
     app.state.config = config
     app.state.db = db
     app.state.manager = manager

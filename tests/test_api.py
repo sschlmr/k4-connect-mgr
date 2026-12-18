@@ -11,6 +11,11 @@ async def test_health_needs_no_credentials(api):
     assert response.json()["status"] == "ok"
 
 
+async def test_no_generated_api_pages(api):
+    for path in ("/docs", "/redoc", "/openapi.json", "/docs/oauth2-redirect"):
+        assert (await api.get(path)).status_code == 404, path
+
+
 async def test_endpoints_reject_missing_and_bad_keys(api, server):
     assert (await api.get("/status")).status_code == 401
     bad = {"Authorization": "Bearer not-a-real-key"}
