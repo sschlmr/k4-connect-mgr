@@ -163,8 +163,11 @@ port is opened. On the Windows server PC, with Cloudflare hosting the DNS:
    tls_key  = "tls/mh01.net-key.pem"
    ```
 
-   and restart the server once (end the server task; the watchdog relaunches
-   it). The log's `TLS certificate:` line names the issuer and expiry.
+   and restart the server once: end the server task, and the watchdog
+   relaunches it within five minutes (or `schtasks /Run /TN "K4CM Server"`
+   at once). The log's `TLS certificate:` line names the issuer and expiry;
+   if the server will not start, the log's `cannot start:` line says why,
+   most often a mistyped file name.
 
 After that, renewals need nothing: the server checks the files every five
 minutes and serves new ones to new connections without a restart, so live
@@ -172,6 +175,16 @@ relayed links are not cut (`tls.reloaded` in the audit). A renewal caught
 half-written is retried at the next check while the old certificate stays in
 service. If the certificate gets within 14 days of expiry the log warns daily
 that the renewal task (or its token) has stopped working.
+
+To renew by hand (to test, or after fixing the token), name the CA again,
+since win-acme keeps renewals per CA and otherwise looks under ZeroSSL:
+
+```
+.\wacs.exe --renew --force --baseuri https://acme-v02.api.letsencrypt.org/
+```
+
+Let's Encrypt allows only a few certificates a week for one name, so do not
+repeat it in a loop.
 
 **Order of the switch.** Clients from 0.3.0 accept either a publicly issued
 certificate or the one pinned at setup, so members who update first notice
