@@ -1,6 +1,7 @@
 """Background monitor: disconnect detection, deadline enforcement, offer expiry,
-the calendar (bookings capping deadlines, auto-sessions, hold windows), and
-keeping the usage record current (relay byte counts, retention).
+the calendar (bookings capping deadlines, auto-sessions, hold windows),
+keeping the usage record current (relay byte counts, retention), and retrying
+any relay port that could not be opened.
 
 Decisions here are made from a snapshot that can go stale while the monitor
 awaits radios, so each ending passes `still_due` and the manager re-checks it
@@ -62,6 +63,7 @@ class Monitor:
         await self.manager.enforce_bookings(now)
         await self._enforce_sessions(now)
         await self._probe_idle_radios()
+        await self.manager.relay.sync()  # reopens a relay port that failed
         self.manager.relay.record_traffic()
         self.manager.prune_usage(now)
 

@@ -31,6 +31,9 @@ jobs:
           python-version: "3.12"
       - run: python -m pip install --upgrade pip
       - run: python -m pip install -e ".[dev]"
+      # The single-instance lock has a Windows-only code path (msvcrt), and a
+      # broken one would stop the server starting at all: test it here.
+      - run: python -m pytest -q tests/test_instance.py
       - run: python -m PyInstaller --clean --noconfirm packaging\windows-server\k4cm-server.spec
       - name: Build the installer
         run: |

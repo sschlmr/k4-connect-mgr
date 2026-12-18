@@ -159,6 +159,45 @@ async def test_reload_moves_and_removes_relay_listeners(relayed):
     assert relayed.manager.relay.listening_port("k4a") is None
 
 
+def relay_audit(server) -> list[str]:
+    return [e.action for e in reversed(server.db.list_audit()) if e.action.startswith("relay.")]
+
+
+async def test_a_relay_port_held_elsewhere_is_retried_until_it_frees(server):
+    """A port in use at startup must not leave the radio unrelayed for good:
+    the monitor retries it, and the audit records the failure and recovery once."""
+    radio = server.config.radios["k4a"]
+    server.config.relay.bind = "127.0.0.1"
+    blocker = socket.socket()
+    blocker.bind(("127.0.0.1", 0))
+    blocker.listen()
+    radio.relay_port = blocker.getsockname()[1]
+    try:
+        await server.manager.relay.sync()
+        await server.monitor.tick()
+        await server.monitor.tick()
+        assert server.manager.relay.listening_port("k4a") is None
+        assert relay_audit(server) == ["relay.failed"]
+
+        blocker.close()
+        await server.monitor.tick()
+        assert server.manager.relay.listening_port("k4a") == radio.relay_port
+        assert relay_audit(server) == ["relay.failed", "relay.listening"]
+
+        await server.monitor.tick()
+        assert relay_audit(server) == ["relay.failed", "relay.listening"]
+    finally:
+        blocker.close()
+        await server.manager.relay.stop()
+
+
+async def test_concurrent_syncs_open_each_listener_once(relayed):
+    await relayed.manager.relay.stop()
+    await asyncio.gather(*(relayed.manager.relay.sync() for _ in range(3)))
+    assert relayed.manager.relay.listening_port("k4a") == relay_port(relayed)
+    assert "relay.failed" not in relay_audit(relayed)
+
+
 async def test_api_records_where_the_member_called_from(api, server):
     response = await api.post("/assignments", json={"radio": "k4a"}, headers=server.headers("W1AW"))
     assert response.status_code == 201, response.text

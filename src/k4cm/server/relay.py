@@ -162,18 +162,36 @@ class RelayManager:
         self._listeners: dict[str, tuple[int, asyncio.Server]] = {}
         self._links: defaultdict[str, set[_Link]] = defaultdict(set)
         self._timing_task: asyncio.Task | None = None
+        # radio id -> the relay port that could not be opened. sync() runs at
+        # every monitor pass, so a port held by something else is retried
+        # until it frees up; this keeps that to one audit row each way.
+        self._failed: dict[str, int] = {}
+        self._sync_lock = asyncio.Lock()
 
     # -- listeners ---------------------------------------------------------
 
     async def sync(self) -> None:
         """Make the listeners match the radio inventory: start one for each
         radio with a relay_port, and stop (cutting their links) any whose radio
-        was removed or moved to another port."""
+        was removed or moved to another port.
+
+        Called at startup, on a radio reload and at every monitor pass, so a
+        port that could not be opened (held by another program) is retried
+        until it can be. Only the first failure and the recovery are audited
+        (`relay.failed`, `relay.listening`); the log repeats the failure as a
+        warning at each retry, since a relayed radio is unreachable meanwhile."""
+        async with self._sync_lock:
+            await self._sync()
+
+    async def _sync(self) -> None:
         wanted = {r.id: r for r in self.config.radios.values() if r.relay_port}
         for radio_id, (port, server) in list(self._listeners.items()):
             radio = wanted.get(radio_id)
             if radio is None or radio.relay_port != port:
                 await self._stop_listener(radio_id, server)
+        for radio_id in list(self._failed):
+            if radio_id not in wanted:
+                del self._failed[radio_id]
         for radio in wanted.values():
             if radio.id in self._listeners:
                 continue
@@ -184,11 +202,24 @@ class RelayManager:
                     radio.relay_port,
                 )
             except OSError as e:
-                self.logger.error("cannot relay %s on port %s: %s", radio.id, radio.relay_port, e)
-                self.db.audit("system", "relay.failed", f"{radio.id}: cannot listen on {radio.relay_port}: {e}")
+                if self._failed.get(radio.id) == radio.relay_port:
+                    self.logger.warning(
+                        "still cannot relay %s on port %s: %s", radio.id, radio.relay_port, e
+                    )
+                else:
+                    self._failed[radio.id] = radio.relay_port
+                    self.logger.error(
+                        "cannot relay %s on port %s (retrying at each monitor pass): %s",
+                        radio.id, radio.relay_port, e,
+                    )
+                    self.db.audit(
+                        "system", "relay.failed", f"{radio.id}: cannot listen on {radio.relay_port}: {e}"
+                    )
                 continue
             self._listeners[radio.id] = (radio.relay_port, server)
             self.logger.info("relaying %s: port %s -> %s:%s", radio.id, radio.relay_port, radio.host, radio.remote_port)
+            if self._failed.pop(radio.id, None) is not None:
+                self.db.audit("system", "relay.listening", f"{radio.id}: listening on {radio.relay_port} after a failure")
         await self._sync_timing()
 
     async def stop(self) -> None:

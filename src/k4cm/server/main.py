@@ -139,8 +139,25 @@ def run(
     from uvicorn import config as uvicorn_config
 
     from .app import create_app
+    from .instance import AlreadyRunning, InstanceLock
 
-    config = _load(data_dir, starting=True)
+    resolved = Path(data_dir) if data_dir else server_data_dir()
+    try:
+        # Kept in a local that lives as long as run() (uvicorn blocks below):
+        # if the object were collected, its file would close and free the lock.
+        # The OS drops the lock however the process ends.
+        instance_lock = InstanceLock(resolved).acquire()  # noqa: F841
+    except AlreadyRunning:
+        message = (
+            f"another k4cm-server is already running on {resolved}. "
+            "Stop it first (Windows: end the 'K4CM Server' task, then "
+            "'taskkill /IM k4cm-server.exe /F')."
+        )
+        log_startup_failure(resolved / "logs" / "k4cm-server.log", message)
+        typer.secho(f"cannot start: {message}", fg=typer.colors.RED, err=True)
+        raise typer.Exit(code=3) from None
+
+    config = _load(resolved, starting=True)
     logger = configure_logging(config)
 
     ssl_args = {}

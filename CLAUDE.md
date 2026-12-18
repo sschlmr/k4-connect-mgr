@@ -152,8 +152,16 @@ response by an exception handler in `create_app`, so managers raise it rather th
 `monitor.py` runs one `tick()` per poll interval doing three things: expiring queue offers,
 enforcing session deadlines (an *acked* session ends at its deadline; an unacked one gets
 `ack_grace` more), and reclaiming radios whose panel has been disconnected past
-`disconnect_grace`. `tick()` is a plain coroutine specifically so tests can drive it
-directly with shortened timers — keep it that way.
+`disconnect_grace`. It also calls `relay.sync()`, which retries a relay port that could
+not be opened (audited once as `relay.failed`, then `relay.listening`). `tick()` is a
+plain coroutine specifically so tests can drive it directly with shortened timers —
+keep it that way.
+
+`instance.py`: `k4cm-server run` takes an OS file lock in the data directory before
+anything else and exits 3 if another server holds it. uvicorn runs the lifespan (relay,
+monitor, audit rows) *before* binding the API port, so without the lock a duplicate
+launch writes misleading rows and briefly runs a second monitor before dying. The lock
+object must stay referenced for the life of `run`, or its file closes and frees it.
 
 `create_app(..., background=False)` suppresses the monitor and backup loops; the test
 fixtures rely on this. The relay is started by the app's lifespan regardless (it isn't a
