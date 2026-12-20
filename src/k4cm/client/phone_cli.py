@@ -9,9 +9,21 @@ send to servers, so it stays out of logs. See server/devices.py.
 The QR code is drawn with explicit black-on-white colours rather than the
 terminal's own: on a dark theme, "use the text colour" would invert it, and
 phone cameras do not reliably read inverted codes.
+
+Even so, a drawing made of text depends on the terminal's font and line
+spacing: in macOS Terminal the iPad camera did not read it (field test,
+2026-12-20). So when run interactively it also opens the code as a PNG in the
+system's image viewer. The file is in a private temporary folder; the code in
+it is single use and dead within ten minutes anyway.
 """
 
 from __future__ import annotations
+
+import os
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
 
 import typer
 
@@ -41,10 +53,39 @@ def qr_lines(text: str, border: int = 2) -> list[str]:
     return lines
 
 
+def qr_image(text: str) -> Path:
+    """Write the QR code for `text` as a PNG in a fresh private folder."""
+    import segno
+
+    folder = Path(tempfile.mkdtemp(prefix="k4cm-phone-"))
+    path = folder / "k4cm-phone-sign-in.png"
+    segno.make(text, error="m", boost_error=False).save(path, scale=12, border=4, dark="black", light="white")
+    return path
+
+
+def _open_file(path: Path) -> bool:
+    """Open `path` in the system's default viewer; False if that isn't possible."""
+    try:
+        if sys.platform == "win32":
+            os.startfile(path)  # our own file, in the default viewer
+        elif sys.platform == "darwin":
+            subprocess.run(["open", str(path)], check=True, capture_output=True)
+        elif os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"):
+            subprocess.run(["xdg-open", str(path)], check=True, capture_output=True)
+        else:
+            return False
+    except (OSError, subprocess.CalledProcessError):
+        return False
+    return True
+
+
 def phone(
     list_: bool = typer.Option(False, "--list", help="Show the devices signed in as you"),
     revoke: int = typer.Option(None, "--revoke", metavar="ID", help="Sign out one device (its id from --list)"),
     no_qr: bool = typer.Option(False, "--no-qr", help="Show only the link and the code, no QR code"),
+    no_image: bool = typer.Option(
+        False, "--no-image", help="Draw the QR code in the terminal only; don't open it as a picture"
+    ),
 ) -> None:
     """Sign your iPhone or iPad in to the phone page (scan the QR code it shows).
 
@@ -72,7 +113,14 @@ def phone(
         typer.echo("On the iPhone or iPad:\n")
         typer.echo(f"  open     {link}")
     else:
-        typer.echo("Scan this with the iPhone or iPad camera, then open the link it offers:\n")
+        opened = False
+        if not no_image and sys.stdout.isatty():
+            opened = _open_file(qr_image(link))
+        if opened:
+            typer.echo("The QR code is open in a window. Scan it with the iPhone or iPad camera, then open the link.")
+            typer.echo("(If the window didn't appear, scan the one below.)\n")
+        else:
+            typer.echo("Scan this with the iPhone or iPad camera, then open the link it offers:\n")
         for line in qr_lines(link):
             typer.echo("  " + line)
         typer.echo("")

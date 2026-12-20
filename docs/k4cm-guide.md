@@ -265,8 +265,9 @@ to paste into QK4.
 k4cm phone
 ```
 
-It shows a QR code. Scan it with the phone's camera and open the link: the page
-opens signed in as you. Or open the page yourself and type the eight-character
+It opens a QR code in a window (and draws one in the terminal too). Scan the
+window's code with the phone's camera and open the link: the page opens signed
+in as you. The one drawn in the terminal doesn't scan in every terminal. Or open the page yourself and type the eight-character
 code shown under the QR code. The code works once and for ten minutes. The phone
 gets a sign-in of its own; your API key stays on the computer.
 

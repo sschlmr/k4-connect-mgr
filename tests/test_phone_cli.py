@@ -38,3 +38,16 @@ def test_every_line_sets_its_own_colours_and_resets_them():
     for line in qr_lines("https://example.org/m/#pair=ABCDEFGH"):
         assert line.startswith("\x1b[")
         assert line.endswith("\x1b[0m")
+
+
+def test_the_picture_is_the_qr_code_for_the_link(tmp_path):
+    from k4cm.client.phone_cli import qr_image
+
+    link = "https://mh01.net:8443/m/#pair=ABCDEFGH"
+    path = qr_image(link)
+    try:
+        assert path.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
+        assert path.stat().st_size > 200
+    finally:
+        path.unlink()
+        path.parent.rmdir()
