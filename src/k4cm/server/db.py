@@ -41,6 +41,7 @@ from ..models import (
     BookingException,
     BookingKind,
     BookingMode,
+    Device,
     QueueEntry,
     User,
     isoformat,
@@ -186,6 +187,31 @@ CREATE TABLE IF NOT EXISTS probes (
     PRIMARY KEY (hour, source, target, reason)
 );
 CREATE INDEX IF NOT EXISTS idx_probes_last_seen ON probes(last_seen);
+
+-- One-time codes that sign a phone in (devices.py). Only the hash is kept;
+-- a code is spent by setting used_at, in the same statement that checks it.
+CREATE TABLE IF NOT EXISTS pairing_codes (
+    code_hash  TEXT PRIMARY KEY,
+    callsign   TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    used_at    TEXT
+);
+
+-- Phones and tablets signed in to the phone page, each with its own token
+-- (hashed) carried in a cookie. Revoked rows are kept for the record.
+CREATE TABLE IF NOT EXISTS devices (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    callsign     TEXT NOT NULL,
+    token_hash   TEXT NOT NULL UNIQUE,
+    name         TEXT NOT NULL,
+    created_at   TEXT NOT NULL,
+    last_seen_at TEXT NOT NULL,
+    last_addr    TEXT,
+    revoked_at   TEXT,
+    revoked_how  TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_devices_callsign ON devices(callsign);
 """
 
 # Columns added after the first release: (table, column, declaration). Existing
@@ -218,6 +244,19 @@ def _to_assignment(row: sqlite3.Row) -> Assignment:
         ended_at=parse_dt(row["ended_at"]) if row["ended_at"] else None,
         end_reason=row["end_reason"],
         client_addr=row["client_addr"],
+    )
+
+
+def _to_device(row: sqlite3.Row) -> Device:
+    return Device(
+        id=row["id"],
+        callsign=row["callsign"],
+        name=row["name"],
+        created_at=parse_dt(row["created_at"]),
+        last_seen_at=parse_dt(row["last_seen_at"]),
+        last_addr=row["last_addr"],
+        revoked_at=parse_dt(row["revoked_at"]) if row["revoked_at"] else None,
+        revoked_how=row["revoked_how"],
     )
 
 
@@ -415,10 +454,12 @@ class Database:
         return [_to_user(r) for r in rows]
 
     def delete_user(self, callsign: str) -> bool:
+        """Remove a member, with their phone sign-ins and unused pairing codes."""
+        callsign = callsign.strip().upper()
         with self._lock:
-            cur = self._conn.execute(
-                "DELETE FROM users WHERE callsign = ?", (callsign.strip().upper(),)
-            )
+            cur = self._conn.execute("DELETE FROM users WHERE callsign = ?", (callsign,))
+            self._conn.execute("DELETE FROM devices WHERE callsign = ?", (callsign,))
+            self._conn.execute("DELETE FROM pairing_codes WHERE callsign = ?", (callsign,))
             self._conn.commit()
         return cur.rowcount > 0
 
@@ -885,6 +926,119 @@ class Database:
                 )
                 self._conn.commit()
         return [{"created_at": r["created_at"], "message": r["message"]} for r in rows]
+
+    def recent_notices(self, callsign: str, since: datetime) -> list[dict]:
+        """Notices since `since`, read or not, without marking them read: for
+        the phone page, so the CLI watcher still receives them (take_notices)."""
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT * FROM notices WHERE callsign = ? AND created_at >= ? ORDER BY id",
+                (callsign.strip().upper(), isoformat(since)),
+            ).fetchall()
+        return [{"id": r["id"], "created_at": r["created_at"], "message": r["message"]} for r in rows]
+
+    # -- phone sign-ins ----------------------------------------------------
+
+    def create_pairing_code(self, code_hash: str, callsign: str, expires_at: datetime) -> None:
+        now = utcnow()
+        with self._lock:
+            # Codes are short-lived; anything a day past its expiry is clutter.
+            self._conn.execute(
+                "DELETE FROM pairing_codes WHERE expires_at < ?", (isoformat(now - timedelta(days=1)),)
+            )
+            self._conn.execute(
+                "INSERT INTO pairing_codes (code_hash, callsign, created_at, expires_at) VALUES (?, ?, ?, ?)",
+                (code_hash, callsign.strip().upper(), isoformat(now), isoformat(expires_at)),
+            )
+            self._conn.commit()
+
+    def spend_pairing_code(self, code_hash: str, now: datetime | None = None) -> str | None:
+        """Mark a valid, unused, unexpired code as used and return its callsign.
+        The check and the marking are one statement, so a code works once."""
+        now = now or utcnow()
+        with self._lock:
+            cur = self._conn.execute(
+                "UPDATE pairing_codes SET used_at = ?"
+                " WHERE code_hash = ? AND used_at IS NULL AND expires_at > ?",
+                (isoformat(now), code_hash, isoformat(now)),
+            )
+            if cur.rowcount != 1:
+                self._conn.commit()
+                return None
+            row = self._conn.execute(
+                "SELECT callsign FROM pairing_codes WHERE code_hash = ?", (code_hash,)
+            ).fetchone()
+            self._conn.commit()
+        return row["callsign"]
+
+    def create_device(self, callsign: str, token_hash: str, name: str, addr: str | None) -> Device:
+        now = isoformat(utcnow())
+        with self._lock:
+            cur = self._conn.execute(
+                "INSERT INTO devices (callsign, token_hash, name, created_at, last_seen_at, last_addr)"
+                " VALUES (?, ?, ?, ?, ?, ?)",
+                (callsign.strip().upper(), token_hash, name, now, now, addr),
+            )
+            self._conn.commit()
+            row = self._conn.execute("SELECT * FROM devices WHERE id = ?", (cur.lastrowid,)).fetchone()
+        return _to_device(row)
+
+    def device_by_token_hash(self, token_hash: str) -> Device | None:
+        """The live (unrevoked) device holding this token, if any."""
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM devices WHERE token_hash = ? AND revoked_at IS NULL", (token_hash,)
+            ).fetchone()
+        return _to_device(row) if row else None
+
+    def get_device(self, device_id: int) -> Device | None:
+        with self._lock:
+            row = self._conn.execute("SELECT * FROM devices WHERE id = ?", (device_id,)).fetchone()
+        return _to_device(row) if row else None
+
+    def touch_device(self, device_id: int, addr: str | None, at: datetime | None = None) -> None:
+        with self._lock:
+            self._conn.execute(
+                "UPDATE devices SET last_seen_at = ?, last_addr = COALESCE(?, last_addr) WHERE id = ?",
+                (isoformat(at or utcnow()), addr, device_id),
+            )
+            self._conn.commit()
+
+    def list_devices(self, callsign: str | None = None, include_revoked: bool = False) -> list[Device]:
+        clauses, params = [], []
+        if callsign:
+            clauses.append("callsign = ?")
+            params.append(callsign.strip().upper())
+        if not include_revoked:
+            clauses.append("revoked_at IS NULL")
+        where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
+        with self._lock:
+            rows = self._conn.execute(f"SELECT * FROM devices{where} ORDER BY id", params).fetchall()
+        return [_to_device(r) for r in rows]
+
+    def revoke_device(self, device_id: int, how: str) -> bool:
+        with self._lock:
+            cur = self._conn.execute(
+                "UPDATE devices SET revoked_at = ?, revoked_how = ? WHERE id = ? AND revoked_at IS NULL",
+                (isoformat(utcnow()), how, device_id),
+            )
+            self._conn.commit()
+        return cur.rowcount == 1
+
+    def revoke_devices_for(self, callsign: str, how: str) -> int:
+        """Sign out every phone of a member, and void their unused codes."""
+        callsign = callsign.strip().upper()
+        now = isoformat(utcnow())
+        with self._lock:
+            cur = self._conn.execute(
+                "UPDATE devices SET revoked_at = ?, revoked_how = ? WHERE callsign = ? AND revoked_at IS NULL",
+                (now, how, callsign),
+            )
+            self._conn.execute(
+                "UPDATE pairing_codes SET used_at = ? WHERE callsign = ? AND used_at IS NULL", (now, callsign)
+            )
+            self._conn.commit()
+        return cur.rowcount
 
     # -- audit -------------------------------------------------------------
 

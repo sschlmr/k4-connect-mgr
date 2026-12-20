@@ -182,6 +182,21 @@ class User:
 
 
 @dataclass
+class Device:
+    """A phone or tablet signed in to the phone page (see server/devices.py).
+    It acts for its member through a cookie, never holding their API key."""
+
+    id: int
+    callsign: str
+    name: str
+    created_at: datetime
+    last_seen_at: datetime
+    last_addr: str | None = None
+    revoked_at: datetime | None = None
+    revoked_how: str = ""
+
+
+@dataclass
 class Assignment:
     id: int
     radio_id: str

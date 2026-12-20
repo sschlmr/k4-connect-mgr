@@ -123,6 +123,17 @@ The client's `admin_gate.py` hides the admin group's contents, and options
 whose help starts with "Admin:" (on `MemberCommand` commands), from non-admins
 by asking `/me`. That is presentation only; `require_admin` is the control.
 
+### Phone sign-ins (`server/devices.py`)
+
+A phone never holds an API key. `POST /devices/pair` (key only) issues a one-time
+8-character code; `POST /devices/claim` spends it and sets an HttpOnly,
+SameSite=Strict device cookie whose token is stored hashed in `devices`.
+`auth.require_user` accepts a key or that cookie; `require_key_user` (and so
+`require_admin`) refuses devices, so a lost phone cannot pair more devices or use
+admin functions. Writes from a device need the `X-K4CM-Page: 1` header (CSRF).
+Key reset and user deletion sign the member's devices out. The page reads notices
+with `peek` (`db.recent_notices`), leaving `take_notices` to the CLI watcher.
+
 ### Addresses per radio
 
 `host`/`cat_port` is the LAN CAT address, used only by the server and never sent to

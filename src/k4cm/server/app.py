@@ -1,7 +1,9 @@
 """FastAPI application: the REST API members and admins talk to.
 
-All endpoints except /health require a bearer API key. Admin endpoints
-additionally require the caller's is_admin flag.
+All endpoints except /health and /devices/claim require a bearer API key or a
+phone's device cookie (devices.py). Making pairing codes and every admin
+endpoint require the key itself; admin endpoints additionally require the
+caller's is_admin flag.
 
 Member endpoints pass the caller's address to the manager: the relay admits a
 panel only from the address its member last reached the API from.
@@ -14,18 +16,21 @@ from contextlib import asynccontextmanager
 from datetime import timedelta
 from typing import Any
 
-from fastapi import Depends, FastAPI, Request, status
+from fastapi import Depends, FastAPI, HTTPException, Request, status
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from .. import __version__
 from ..models import AssignmentState, User, isoformat, parse_dt, utcnow
 from ..schedule import RepeatSpec
+from . import devices
 from .auth import (
     client_address,
     generate_api_key,
     hash_api_key,
+    record_failure,
     require_admin,
+    require_key_user,
     require_user,
     source_address,
 )
@@ -36,6 +41,7 @@ from .db import Database
 from .manager import AssignmentManager, ManagerError
 from .monitor import Monitor
 from .probes import API, UNKNOWN_PATH
+from .relay import normalize_addr
 
 
 class RadioRequest(BaseModel):
@@ -79,6 +85,11 @@ class BookingEditBody(BaseModel):
     count: int | None = None
     until: str | None = None
     reason: str | None = None
+
+
+class ClaimRequest(BaseModel):
+    code: str = Field(..., description="the pairing code from 'k4cm phone'")
+    name: str = Field("", description="what to call this device, e.g. iPad")
 
 
 class NewUserRequest(BaseModel):
@@ -181,9 +192,9 @@ def create_app(
         )
 
     @app.get("/assignments/current")
-    async def current_assignment(request: Request, user: User = Depends(require_user)):
+    async def current_assignment(request: Request, peek: bool = False, user: User = Depends(require_user)):
         manager.note_client_addr(user.callsign, client_address(request))
-        return manager.session_state(user.callsign)
+        return manager.session_state(user.callsign, peek=peek)
 
     @app.get("/assignments/current/link")
     async def assignment_link(request: Request, user: User = Depends(require_user)):
@@ -306,12 +317,81 @@ def create_app(
     async def notices(user: User = Depends(require_user)):
         return {"notices": db.take_notices(user.callsign)}
 
+    # -- phone sign-ins ----------------------------------------------------
+
+    def _current_device_id(request: Request) -> int | None:
+        device = getattr(request.state, "device", None)
+        return device.id if device is not None else None
+
+    @app.post("/devices/pair", status_code=status.HTTP_201_CREATED)
+    async def pair_device(user: User = Depends(require_key_user)):
+        return manager.new_pairing_code(user.callsign)
+
+    @app.post("/devices/claim", status_code=status.HTTP_201_CREATED)
+    async def claim_device(body: ClaimRequest, request: Request):
+        if request.headers.get(devices.PAGE_HEADER) != "1":
+            raise HTTPException(status_code=403, detail="request refused: not from the k4cm page")
+        claimed = manager.claim_device(body.code, body.name, normalize_addr(client_address(request)))
+        if claimed is None:
+            await record_failure(request, "pairing code not valid")
+            raise HTTPException(
+                status_code=400,
+                detail="That code is not valid: it may have expired or been used. "
+                "Run 'k4cm phone' again for a new one.",
+            )
+        device, token = claimed
+        response = JSONResponse(
+            status_code=status.HTTP_201_CREATED,
+            content={"callsign": device.callsign, "device": manager.device_payload(device, device.id)},
+        )
+        response.set_cookie(
+            devices.COOKIE,
+            token,
+            max_age=devices.COOKIE_MAX_AGE,
+            path="/",
+            secure=request.url.scheme == "https",
+            httponly=True,
+            samesite="strict",
+        )
+        return response
+
+    @app.get("/devices")
+    async def list_devices(request: Request, user: User = Depends(require_user)):
+        return {"devices": manager.list_devices(user.callsign, _current_device_id(request))}
+
+    def _signed_out(content: dict[str, Any]) -> JSONResponse:
+        response = JSONResponse(content=content)
+        response.delete_cookie(devices.COOKIE, path="/")
+        return response
+
+    @app.delete("/devices/current")
+    async def sign_out_device(request: Request, user: User = Depends(require_user)):
+        device_id = _current_device_id(request)
+        if device_id is None:
+            raise ManagerError(400, "this request was made with an API key, not from a signed-in device")
+        return _signed_out(manager.revoke_device(user.callsign, device_id, user.callsign))
+
+    @app.delete("/devices/{device_id}")
+    async def revoke_device(device_id: int, request: Request, user: User = Depends(require_user)):
+        result = manager.revoke_device(user.callsign, device_id, user.callsign)
+        if device_id == _current_device_id(request):
+            return _signed_out(result)
+        return result
+
     # -- admin: users ------------------------------------------------------
 
     @app.get("/users")
     async def list_users(admin: User = Depends(require_admin)):
+        device_counts: dict[str, int] = {}
+        for device in db.list_devices():
+            device_counts[device.callsign] = device_counts.get(device.callsign, 0) + 1
         return [
-            {"callsign": u.callsign, "is_admin": u.is_admin, "enabled": u.enabled}
+            {
+                "callsign": u.callsign,
+                "is_admin": u.is_admin,
+                "enabled": u.enabled,
+                "devices": device_counts.get(u.callsign, 0),
+            }
             for u in db.list_users()
         ]
 
@@ -346,8 +426,9 @@ def create_app(
             await manager.end_assignment(
                 active, AssignmentState.FORCED, f"user deleted by {admin.callsign}", admin.callsign
             )
-        db.delete_user(callsign)
-        db.audit(admin.callsign, "user.delete", callsign)
+        signed_out = len(db.list_devices(callsign))
+        db.delete_user(callsign)  # with their devices and pairing codes
+        db.audit(admin.callsign, "user.delete", f"{callsign} ({signed_out} device(s) signed out)")
         return {"deleted": callsign}
 
     @app.post("/users/{callsign}/reset-key")
@@ -358,7 +439,15 @@ def create_app(
         api_key = generate_api_key()
         db.set_user_key(callsign, hash_api_key(api_key))
         db.audit(admin.callsign, "user.reset_key", callsign)
-        return {"callsign": callsign, "api_key": api_key, "note": "This key is shown once."}
+        # A key is reset because it may have leaked, and a leaked key could
+        # have paired a phone: sign the member's phones out too.
+        signed_out = manager.revoke_all_devices(callsign, admin.callsign, "key reset")
+        return {
+            "callsign": callsign,
+            "api_key": api_key,
+            "devices_signed_out": signed_out,
+            "note": "This key is shown once.",
+        }
 
     # -- admin: radios -----------------------------------------------------
 

@@ -39,12 +39,14 @@ from ..models import (
     Assignment,
     AssignmentState,
     BookingKind,
+    Device,
     Occurrence,
     Radio,
     isoformat,
     utcnow,
 )
 from ..schedule import ScheduleError
+from . import devices
 from . import power as power_control
 from .auth import AuthThrottle
 from .bookings import BookingService, fmt_local, service_label
@@ -764,14 +766,23 @@ class AssignmentManager:
             payload["password"] = assignment.password
         return payload
 
-    def session_state(self, callsign: str) -> dict[str, Any]:
-        """Everything the client's session watcher needs in one poll."""
+    def session_state(self, callsign: str, peek: bool = False) -> dict[str, Any]:
+        """Everything the client's session watcher needs in one poll.
+
+        The CLI watcher takes notices (each is delivered once). The phone page
+        peeks instead: it gets the last day's notices, read or not, with ids
+        to remember which it has shown, and leaves them for the watcher."""
+        notices = (
+            self.db.recent_notices(callsign, utcnow() - timedelta(days=1))
+            if peek
+            else self.db.take_notices(callsign)
+        )
         state: dict[str, Any] = {
             "callsign": callsign,
             "assignment": None,
             "offer": None,
             "queued": None,
-            "notices": self.db.take_notices(callsign),
+            "notices": notices,
         }
 
         assignment = self.db.live_assignment_for_callsign(callsign)
@@ -864,6 +875,65 @@ class AssignmentManager:
             current = self.db.get_assignment(assignment_id)
             raise ManagerError(409, f"assignment {assignment_id} is not active ({current.state.value})")
         return {"forced": assignment.radio_id, "callsign": assignment.callsign}
+
+    # -- phone sign-ins ------------------------------------------------------
+
+    def new_pairing_code(self, callsign: str) -> dict[str, Any]:
+        code = devices.new_code()
+        expires_at = utcnow() + devices.PAIR_TTL
+        self.db.create_pairing_code(devices.hash_secret(code), callsign, expires_at)
+        self.db.audit(callsign, "device.pair", f"pairing code issued, valid until {isoformat(expires_at)}")
+        return {
+            "code": code,
+            "display": devices.display_code(code),
+            "expires_at": isoformat(expires_at),
+            "valid_seconds": int(devices.PAIR_TTL.total_seconds()),
+        }
+
+    def claim_device(self, code: str, name: str | None, addr: str | None) -> tuple[Device, str] | None:
+        """Spend a pairing code; on success the new device and its token
+        (returned once, for the cookie). None if the code is not valid."""
+        normalized = devices.normalize_code(code)
+        if len(normalized) != devices.CODE_LENGTH:
+            return None
+        callsign = self.db.spend_pairing_code(devices.hash_secret(normalized))
+        if callsign is None:
+            return None
+        user = self.db.get_user(callsign)
+        if user is None or not user.enabled:
+            return None
+        token = devices.new_token()
+        device = self.db.create_device(callsign, devices.hash_secret(token), devices.clean_name(name), addr)
+        self.db.audit(callsign, "device.claim", f"#{device.id} {device.name} signed in from {addr or 'unknown'}")
+        return device, token
+
+    @staticmethod
+    def device_payload(device: Device, current_id: int | None = None) -> dict[str, Any]:
+        return {
+            "id": device.id,
+            "name": device.name,
+            "created_at": isoformat(device.created_at),
+            "last_seen_at": isoformat(device.last_seen_at),
+            "last_addr": device.last_addr,
+            "current": device.id == current_id,
+        }
+
+    def list_devices(self, callsign: str, current_id: int | None = None) -> list[dict[str, Any]]:
+        return [self.device_payload(d, current_id) for d in self.db.list_devices(callsign)]
+
+    def revoke_device(self, callsign: str, device_id: int, actor: str) -> dict[str, Any]:
+        device = self.db.get_device(device_id)
+        if device is None or device.callsign != callsign.strip().upper() or device.revoked_at is not None:
+            raise ManagerError(404, f"no signed-in device #{device_id}; 'k4cm phone --list' shows yours")
+        self.db.revoke_device(device.id, f"by {actor}")
+        self.db.audit(actor, "device.revoke", f"{device.callsign}: #{device.id} {device.name}")
+        return {"revoked": device.id, "name": device.name}
+
+    def revoke_all_devices(self, callsign: str, actor: str, why: str) -> int:
+        count = self.db.revoke_devices_for(callsign, f"{why} by {actor}")
+        if count:
+            self.db.audit(actor, "device.revoke", f"{callsign}: all {count} device(s), {why}")
+        return count
 
     # -- usage record --------------------------------------------------------
 
