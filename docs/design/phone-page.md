@@ -1,7 +1,7 @@
 # Phone page (0.4.0) — design note
 
-Status: built on branch `phone-page`, 2026-12-20 (server, `k4cm phone`, the
-page); field test with QK4 on an iPad pending.
+Status: released in 0.4.0, 2026-12-20. Field-tested with QK4 on an iPad over Wi-Fi
+and cellular (tethered through an iPhone), Home Screen sign-in included.
 
 ## Goal
 

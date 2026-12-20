@@ -8,7 +8,7 @@
 ; %APPDATA%\k4cm and is untouched by install, upgrade and uninstall.
 
 #define AppName "K4 Connect Manager Client"
-#define AppVersion "0.4.0-rc2"
+#define AppVersion "0.4.0"
 #define ClientExe "k4cm.exe"
 
 [Setup]
