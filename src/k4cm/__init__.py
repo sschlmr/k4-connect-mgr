@@ -1,3 +1,3 @@
 """K4 Connect Manager — shared code for the central server and the local client."""
 
-__version__ = "0.3.0"
+__version__ = "0.4.0rc1"
