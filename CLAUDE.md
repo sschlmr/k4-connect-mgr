@@ -134,6 +134,12 @@ admin functions. Writes from a device need the `X-K4CM-Page: 1` header (CSRF).
 Key reset and user deletion sign the member's devices out. The page reads notices
 with `peek` (`db.recent_notices`), leaving `take_notices` to the CLI watcher.
 
+The page itself (`server/phone_page.py`, served at `/m/`) is HTML/CSS/JS strings plus a
+generated PNG icon, like `calendar_page.py`. It is served with a strict CSP (own script
+and styles only) and builds its DOM with `textContent`; `test_phone_page.py` fails on any
+`innerHTML`. A page request with no credentials gets a quiet 401 (not audited or
+throttled), so a signed-out visit is not mistaken for a scanner.
+
 ### Addresses per radio
 
 `host`/`cat_port` is the LAN CAT address, used only by the server and never sent to

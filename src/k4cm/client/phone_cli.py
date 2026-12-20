@@ -68,12 +68,15 @@ def phone(
 
     link = f"{cfg.server_url.rstrip('/')}/m/#pair={pairing['code']}"
     minutes = pairing["valid_seconds"] // 60
-    typer.echo("Scan this with the iPhone or iPad camera, then open the link it offers:\n")
-    if not no_qr:
+    if no_qr:
+        typer.echo("On the iPhone or iPad:\n")
+        typer.echo(f"  open     {link}")
+    else:
+        typer.echo("Scan this with the iPhone or iPad camera, then open the link it offers:\n")
         for line in qr_lines(link):
             typer.echo("  " + line)
         typer.echo("")
-    typer.echo(f"  or open  {link}")
+        typer.echo(f"  or open  {link}")
     typer.echo(f"  or type  {pairing['display']}  on the page's sign-in screen\n")
     typer.echo(
         f"Valid once, for {minutes} minutes (until {fmt_when(pairing['expires_at'], cfg, with_year=False)}). "

@@ -114,6 +114,10 @@ async def require_user(
 
     token = request.cookies.get(devices.COOKIE)
     if not token:
+        if request.headers.get(devices.PAGE_HEADER) == "1":
+            # The phone page asking whether it is signed in: not an attack,
+            # so neither audited, counted as a probe, nor slowed down.
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="not signed in")
         raise await reject("no bearer credentials")
     return await _user_from_device(request, token, source, reject)
 

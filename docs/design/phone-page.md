@@ -1,6 +1,7 @@
 # Phone page (0.4.0) — design note
 
-Status: draft for review, 2026-12-20.
+Status: built on branch `phone-page`, 2026-12-20 (server, `k4cm phone`, the
+page); field test with QK4 on an iPad pending.
 
 ## Goal
 
@@ -69,7 +70,8 @@ last_addr, revoked_at). Every step is audited: `device.pair`, `device.claim`,
 - **Bookings**: upcoming bookings for the next few days, read only. Creating
   and editing stay in `k4cm calendar`.
 
-Status is polled every 10 seconds while the page is visible, through
+Status is polled every 10 seconds while the page is visible (every 4 while a
+session waits for QK4 to connect), through
 `GET /assignments/current`, which also refreshes the member's address for the
 relay (`note_client_addr`) — exactly what the CLI watcher does.
 
@@ -103,8 +105,10 @@ the copy-and-paste flow has proved itself.
 
 **Expiry warnings while the page is closed.** Safari stops a page's scripts in
 the background, so the page cannot acknowledge the expiry warning the way the
-CLI watcher does. First version: the deadline is shown prominently, the page
-acknowledges whenever it is open, and an unacknowledged session ends at
+CLI watcher does. First version: the deadline is shown prominently and, while
+the page is open, the warning asks the member to extend, release, or confirm
+("I'll stop then"), as the CLI watcher does. The page never acknowledges on its
+own, since acknowledging gives up `ack_grace`. An unanswered session ends at
 deadline + `ack_grace`, as it would for a CLI user who walked away. Follow-up
 (0.4.x): Web Push, which iOS allows for Home Screen web apps, to deliver
 "ends in 10 minutes — Extend / Release" to a locked phone.
@@ -117,10 +121,10 @@ mark the ones it shows as seen, so the CLI keeps its current behaviour.
 **Two devices, one address.** The relay admits the address the member last
 used for the API. If the CLI watcher on a computer and the page on a phone
 both poll during one session, the address flips between them, and the
-`session.address` audit row repeats. The page will refresh the address only
-on the member's own actions (request, accept, extend) and while QK4 details
-are on screen, not on every background poll. Testing will show whether more
-is needed.
+`session.address` audit row repeats. As built, the page refreshes the address on
+every poll, like the watcher: the page only polls while it is on screen, and
+the device the member is looking at is the one about to connect QK4. Testing
+will show whether that needs narrowing.
 
 **Cellular networks.** On cellular, the page's requests and QK4's link may
 leave the carrier through different public addresses. mh01.net is IPv4-only,

@@ -217,3 +217,14 @@ async def test_the_page_peeks_at_notices_and_leaves_them_for_the_watcher(api, se
     assert [n["message"] for n in taken["notices"]] == ["k4a is reserved from 19:00"]
     again = (await api.get("/assignments/current", params={"peek": "true"}, headers=headers)).json()
     assert len(again["notices"]) == 1, "the page still sees the day's notices after the watcher took them"
+
+
+async def test_the_page_asking_while_signed_out_is_not_counted_as_an_attack(api, server):
+    response = await api.get("/me", headers=PAGE)
+    assert response.status_code == 401
+    assert response.json()["detail"] == "not signed in"
+    assert "auth.failed" not in actions(server, "auth.")
+    assert server.db.probes_between(utcnow() - timedelta(hours=1), utcnow() + timedelta(hours=1)) == []
+    # Without the page's header it is an ordinary refused request.
+    assert (await api.get("/me")).status_code == 401
+    assert "auth.failed" in actions(server, "auth.")

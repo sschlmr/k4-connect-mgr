@@ -17,13 +17,13 @@ from datetime import timedelta
 from typing import Any
 
 from fastapi import Depends, FastAPI, HTTPException, Request, status
-from fastapi.responses import JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from pydantic import BaseModel, Field
 
 from .. import __version__
 from ..models import AssignmentState, User, isoformat, parse_dt, utcnow
 from ..schedule import RepeatSpec
-from . import devices
+from . import devices, phone_page
 from .auth import (
     client_address,
     generate_api_key,
@@ -182,6 +182,37 @@ def create_app(
     @app.get("/health")
     async def health() -> dict[str, Any]:
         return {"status": "ok", "version": __version__, "time": isoformat(utcnow())}
+
+    # -- the phone page (phone_page.py); it signs in through /devices -------
+
+    @app.get("/m", include_in_schema=False)
+    async def phone_page_bare():
+        # Browsers keep the #pair=... fragment across this redirect.
+        return RedirectResponse("/m/", status_code=308)
+
+    @app.get("/m/", include_in_schema=False)
+    async def phone_page_html():
+        return HTMLResponse(phone_page.HTML, headers=phone_page.PAGE_HEADERS)
+
+    @app.get("/m/app.js", include_in_schema=False)
+    async def phone_page_js():
+        return Response(phone_page.JS, media_type="text/javascript; charset=utf-8", headers=phone_page.ASSET_HEADERS)
+
+    @app.get("/m/app.css", include_in_schema=False)
+    async def phone_page_css():
+        return Response(phone_page.CSS, media_type="text/css; charset=utf-8", headers=phone_page.ASSET_HEADERS)
+
+    @app.get("/m/manifest.webmanifest", include_in_schema=False)
+    async def phone_page_manifest():
+        return JSONResponse(
+            phone_page.MANIFEST, media_type="application/manifest+json", headers=phone_page.ASSET_HEADERS
+        )
+
+    @app.get("/m/icon-{size}.png", include_in_schema=False)
+    async def phone_page_icon(size: int):
+        if size not in (180, 512):
+            raise HTTPException(status_code=404, detail="no such icon")
+        return Response(phone_page.icon_png(size), media_type="image/png", headers={"Cache-Control": "max-age=86400"})
 
     # -- member endpoints --------------------------------------------------
 

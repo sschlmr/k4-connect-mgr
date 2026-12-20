@@ -254,6 +254,7 @@ k4cm schedule add k4a --start "2026-10-20 19:00" --duration 2h \
      --repeat weekly --on tue,thu --until 2026-12-31
 k4cm schedule list --mine   bookings: yours, --member CALL, or everyone's
 k4cm calendar               the booking calendar in your browser
+k4cm phone                  sign your iPhone or iPad in to the phone page
 k4cm docs                   where the guide is on this machine (--open opens it)
 k4cm --version              this client's version and the server's
 ```
@@ -268,6 +269,13 @@ affecting the session.
 set the port to the radio's public port and enter the session password as the
 PSK. It must share an internet connection with the computer running k4cm. The
 guide's "Using QK4 instead of a panel" has the details.
+
+**The phone page**, `https://<server>:8443/m/`, does the same from an iPhone or
+iPad without the computer: radios, request, release, extend, the queue, and the
+session's QK4 details with copy buttons. `k4cm phone` signs a device in with a
+one-time QR code (`--list`, `--revoke ID` manage them). It needs the server to
+have a publicly issued certificate (above), since Safari will not accept a
+self-signed one. See the guide's "From an iPhone or iPad".
 
 ### Administration
 
@@ -470,6 +478,13 @@ from the internet with a publicly trusted certificate.
   platform entropy source via Python's `secrets`. There is no seed anywhere,
   deliberately.
 - Repeated bad keys from one address are slowed exponentially and recorded.
+- A phone never holds an API key. `k4cm phone` gets a one-time code (ten
+  minutes, single use) that the phone exchanges for a token of its own, kept in
+  an HttpOnly, Secure, SameSite=Strict cookie and stored hashed. A phone cannot
+  make more codes or use admin functions, writes from it must carry the page's
+  own header, and resetting a member's key or deleting the member signs their
+  phones out. The page is served with a Content-Security-Policy allowing only its
+  own script, and builds everything it shows as text.
 - This secures the manager's own control plane. The Elecraft remote link between
   a K4/0 and a K4 carries whatever protection Elecraft's protocol provides.
 

@@ -247,10 +247,62 @@ Enter them in your panel's remote-connection settings and connect. The password 
 
 Things to know:
 
-- **QK4 must use the same internet connection as the computer running k4cm.** The station admits only the address k4cm reaches it from. An iPhone or iPad on your home Wi-Fi works with k4cm on a computer on the same Wi-Fi. On cellular or someone else's Wi-Fi it is turned away.
+- **QK4 must use the same internet connection as the computer running k4cm.** The station admits only the address k4cm reaches it from. An iPhone or iPad on your home Wi-Fi works with k4cm on a computer on the same Wi-Fi. On cellular or someone else's Wi-Fi it is turned away; use the phone page (next section) instead.
 - **With TLS not ticked, the station drops QK4 at once.** QK4 then just says *the remote host closed the connection*, with no hint about TLS.
 - QK4's own CAT server (port 9299, for loggers and WSJT-X) is unaffected and works as usual. It can't take or release a station radio.
 - If your hardware panel is also set up in k4cm, the watcher sends it a disconnect when the session ends. That does no harm if it's idle.
+
+### From an iPhone or iPad: the phone page
+
+With QK4 on an iPhone or iPad you can take a radio without your computer, from
+the station's phone page at `https://mh01.net:8443/m/`. It shows every radio,
+takes and releases them, holds your place in a queue, and gives you the details
+to paste into QK4.
+
+**Sign the phone in once**, from your computer:
+
+```
+k4cm phone
+```
+
+It shows a QR code. Scan it with the phone's camera and open the link: the page
+opens signed in as you. Or open the page yourself and type the eight-character
+code shown under the QR code. The code works once and for ten minutes. The phone
+gets a sign-in of its own; your API key stays on the computer.
+
+Then add the page to the Home Screen (**Share → Add to Home Screen**) so it opens
+like an app. On some iOS versions the Home Screen copy does not share Safari's
+sign-in: if it asks you to sign in, run `k4cm phone` again and type the code into
+the Home Screen copy.
+
+**Each session:**
+
+1. On the page, tap **Request** on the radio you want (or **Join the queue** if
+   it's busy; the page offers it to you when it's your turn, so keep it open).
+2. The page shows the radio's host, port and the session's **password**. Tap
+   **Copy** next to the password.
+3. In QK4, edit your saved entry for that radio (set up as in the QK4 section
+   above), paste the password as the **PSK**, and connect. Do it within five
+   minutes, or the station hands the radio back; the page counts down and says
+   when QK4 has connected.
+4. Keep QK4 in the foreground while you operate: iOS suspends apps in the
+   background, which drops the link.
+5. When you're done, **Release** on the page.
+
+Things to know:
+
+- **The end-of-session warning only reaches you while the page is open.** Safari
+  pauses pages in the background. If you don't answer it, the session ends a few
+  minutes after its deadline, as it would for a computer left unattended.
+- **Run the page and QK4 on the same device**, or at least the same network: the
+  station admits QK4 only from the address the page uses.
+- **Type the full address, `https://mh01.net:8443/m/`.** Without `https://` the
+  browser tries an unencrypted connection, and the station closes it.
+- **`k4cm phone --list`** shows the devices signed in as you; **`k4cm phone
+  --revoke ID`** signs one out, for instance a lost phone. **Sign this device
+  out** at the bottom of the page does the same from the phone. A phone signed in
+  this way cannot sign in other devices or use admin commands, and a phone unused
+  for 90 days is signed out by itself.
 
 ### Troubleshooting
 

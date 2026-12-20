@@ -757,6 +757,9 @@ class AssignmentManager:
             "queue_depth": self.db.queue_depth(assignment.radio_id),
             "warn_period_minutes": session.warn_period_minutes,
             "extension_minutes": session.extension_minutes,
+            "ack_grace_minutes": session.ack_grace_minutes,
+            # A session with no client attached this long is taken back.
+            "connect_within_minutes": self.config.monitor.disconnect_grace_minutes,
         }
         base = max(utcnow(), assignment.expires_at)
         payload["can_extend"] = payload["queue_depth"] == 0 and self.bookings.blocking_between(
