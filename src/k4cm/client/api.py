@@ -160,6 +160,15 @@ class ServerApi:
         params = {"scope": scope, **({"date": date} if date else {})}
         return self._request("DELETE", f"/bookings/{booking_id}", params=params)
 
+    def pair_device(self) -> dict:
+        return self._request("POST", "/devices/pair")
+
+    def devices(self) -> list:
+        return self._request("GET", "/devices")["devices"]
+
+    def revoke_device(self, device_id: int) -> dict:
+        return self._request("DELETE", f"/devices/{device_id}")
+
     def notices(self) -> list:
         return self._request("GET", "/notices")["notices"]
 

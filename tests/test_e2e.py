@@ -327,3 +327,52 @@ async def test_admin_force_release_and_audit(live, tmp_path):
     audit = await run_cli("admin", "audit")
     assert audit.exit_code == 0, audit.output
     assert "session.forced" in audit.output
+
+
+async def test_phone_pairs_a_device_that_then_acts_for_the_member(live):
+    import httpx
+
+    from k4cm.server import devices
+
+    result = await run_cli("phone", "--no-qr")
+    assert result.exit_code == 0, result.output
+    match = re.search(r"/m/#pair=([A-Z0-9]{8})", result.output)
+    assert match, result.output
+    code = match.group(1)
+    assert f"{code[:4]}-{code[4:]}" in result.output
+
+    async with httpx.AsyncClient(base_url=live.base_url) as phone:
+        claimed = await phone.post(
+            "/devices/claim", json={"code": code, "name": "iPad"}, headers={devices.PAGE_HEADER: "1"}
+        )
+        assert claimed.status_code == 201, claimed.text
+        assert (await phone.get("/me")).json()["callsign"] == "W1AW"
+
+        listed = await run_cli("phone", "--list")
+        assert listed.exit_code == 0, listed.output
+        assert "iPad" in listed.output
+        device_id = live.fixture.db.list_devices("W1AW")[0].id
+
+        revoked = await run_cli("phone", "--revoke", str(device_id))
+        assert revoked.exit_code == 0, revoked.output
+        assert "Signed out" in revoked.output
+        assert (await phone.get("/me")).status_code == 401
+
+
+async def test_phone_draws_a_qr_code_by_default(live):
+    result = await run_cli("phone")
+    assert result.exit_code == 0, result.output
+    assert "\u2580" in result.output
+
+
+async def test_admin_user_list_counts_phones(live, tmp_path, monkeypatch):
+    admin_dir = tmp_path / "admin-client"
+    admin_dir.mkdir()
+    save_config(
+        ClientConfig(server_url=live.base_url, callsign="ADMIN", api_key=live.fixture.keys["ADMIN"]),
+        admin_dir / "config.toml",
+    )
+    monkeypatch.setenv("K4CM_CLIENT_DIR", str(admin_dir))
+    result = await run_cli("admin", "users")
+    assert result.exit_code == 0, result.output
+    assert "PHONES" in result.output

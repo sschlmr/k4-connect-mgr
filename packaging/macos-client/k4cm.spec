@@ -25,8 +25,9 @@ a = Analysis(
     # Typer's --install-completion finds the shell via shellingham, which
     # imports shellingham.posix / shellingham.nt by name at runtime. `k4cm
     # docs --open` renders the guide with markdown, which loads its extensions
-    # (tables, fenced_code, toc) by name too.
-    hiddenimports=collect_submodules("shellingham") + collect_submodules("markdown"),
+    # (tables, fenced_code, toc) by name too. `k4cm phone` draws its QR code
+    # with segno, imported only when the command runs.
+    hiddenimports=collect_submodules("shellingham") + collect_submodules("markdown") + collect_submodules("segno"),
     excludes=["tkinter", "matplotlib", "pytest", "uvicorn", "fastapi"],
     noarchive=False,
 )

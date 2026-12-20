@@ -7,6 +7,7 @@
     k4cm status              what every K4 at the site is doing
     k4cm schedule ...        book radios ahead of time; see who has booked what
     k4cm calendar            the booking calendar in your browser
+    k4cm phone               sign your iPhone or iPad in to the phone page
     k4cm admin ...           site administration: listed only to administrators
 """
 
@@ -23,7 +24,7 @@ from typer.core import TyperGroup
 from .. import __version__
 from ..schedule import ScheduleError, parse_duration
 from . import docs as docs_cli
-from . import probes_cli, schedule_cli, usage_cli
+from . import phone_cli, probes_cli, schedule_cli, usage_cli
 from . import radio as local_radio
 from .admin_gate import AdminGroup
 from .api import ApiError, ServerApi
@@ -48,7 +49,7 @@ patch_typer_zsh()  # Typer's zsh script misses the first Tab of every shell
 # lists commands in this order rather than in the order they are defined.
 CONTROL, MONITORING, INFO, ADMINISTRATION = "Control", "Monitoring", "Info", "Administration"
 COMMAND_ORDER = [
-    "request", "release", "queue", "schedule", "calendar",  # Control
+    "request", "release", "queue", "schedule", "calendar", "phone",  # Control
     "status", "watch",                                       # Monitoring
     "docs", "config",                                        # Info
     "admin",                                                 # Administration
@@ -73,6 +74,7 @@ admin_app.command("service")(schedule_cli.service)
 admin_app.command("usage")(usage_cli.usage)
 admin_app.command("probes")(probes_cli.probes)
 app.command("docs", rich_help_panel=INFO)(docs_cli.docs)
+app.command("phone", rich_help_panel=CONTROL)(phone_cli.phone)
 
 
 def _version_tuple(text: str) -> tuple[int, ...]:
@@ -745,12 +747,14 @@ def admin_users(
             result = api.reset_user_key(reset_key)
             ok(f"New key for {result['callsign']} (shown once):")
             typer.secho(result["api_key"], bold=True)
+            if result.get("devices_signed_out"):
+                typer.echo(f"Their {result['devices_signed_out']} phone sign-in(s) were signed out as well.")
         else:
-            typer.echo(f"{'CALLSIGN':<12} {'ADMIN':<7} ENABLED")
+            typer.echo(f"{'CALLSIGN':<12} {'ADMIN':<7} {'ENABLED':<8} PHONES")
             for user in api.list_users():
                 typer.echo(
                     f"{user['callsign']:<12} {'yes' if user['is_admin'] else 'no':<7} "
-                    f"{'yes' if user['enabled'] else 'no'}"
+                    f"{'yes' if user['enabled'] else 'no':<8} {user.get('devices', '-')}"
                 )
     except ApiError as e:
         fail(e)
