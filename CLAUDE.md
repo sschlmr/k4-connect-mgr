@@ -4,28 +4,46 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-`k4-connect-mgr` shares a set of Elecraft K4 transceivers at a central site among club
-members operating from home. One Python package, `k4cm`, ships two entry points:
+`k4-connect-mgr` shares a set of Elecraft K4 transceivers at a central site (live at
+mh01.net) among members: callsigns the site admin has registered, each with an API key.
+A member operates a radio remotely with any of:
 
-- `k4cm-server` (`k4cm.server.main:app`) — FastAPI service at the K4 site, SQLite-backed.
-- `k4cm` (`k4cm.client.main:app`) — Typer CLI on each member's machine.
+- their own **K4 or K4/0 panel**, which the client drives over CAT (connect, disconnect);
+- **QK4**, a software K4/0 on a computer, entering the session's host, port and password
+  by hand (`k4cm request --no-connect`);
+- **QK4 on an iPhone or iPad**, taking and releasing the radio from the server's phone
+  page (`/m/`), signed in once with `k4cm phone`. This works away from home, cellular
+  included (field-tested 0.4.0).
 
-`README.md` is the user-facing manual (installation, session policy, CAT protocol table);
-`packaging/README.md` covers building installers and antivirus false positives. Both are
-current — read them before changing behaviour they describe.
+One Python package, `k4cm`, ships two entry points:
+
+- `k4cm-server` (`k4cm.server.main:app`) — FastAPI service on the Windows PC at the K4
+  site, SQLite-backed. It also relays each radio's remote link and serves the phone page.
+- `k4cm` (`k4cm.client.main:app`) — Typer CLI on each member's Windows, macOS or Linux
+  machine.
+
+`README.md` is the user-facing manual (installation, Let's Encrypt certificates, session
+policy, CAT protocol table); `docs/k4cm-guide.md` is the four-part guide (admin, user,
+calendar, internals) that every client installer ships; `docs/design/` holds design
+notes; `packaging/README.md` covers building installers and antivirus false positives.
+All are current — read them before changing behaviour they describe.
 
 ## Commands
 
 ```bash
 python -m venv .venv && .venv/bin/python -m pip install -e ".[dev]"
-.venv/bin/python -m pytest                       # full suite (~6s, no hardware needed)
-K4CM_HARDWARE=1 .venv/bin/python -m pytest tests/hardware -v -s   # real radios: release stage only
+.venv/bin/python -m pytest --ignore=tests/hardware -q   # full suite (~40s, no hardware)
+K4CM_HARDWARE=1 .venv/bin/python -m pytest tests/hardware -v -s   # real radios: only when asked
 .venv/bin/python -m pytest tests/test_manager.py -k queue_offer   # one test / pattern
 .venv/bin/python -m ruff check .                 # lint (E402 + bugbear config in pyproject)
 ```
 
-Tags matching `v*` trigger `.github/workflows/build-packages.yml`, which runs the suite
-and then builds four installers on their native runners (PyInstaller cannot cross-compile).
+Always pass `--ignore=tests/hardware`: the hardware tests drop a live session at the site
+(see Testing).
+
+Tags matching `v*` trigger `.github/workflows/build-packages.yml`, which runs the suite,
+builds four installers on their native runners (PyInstaller cannot cross-compile), and
+publishes a GitHub Release; a tag with a suffix (`v0.4.0-rc1`) becomes a pre-release.
 
 ### Driving the system by hand
 
@@ -52,7 +70,9 @@ server-side disconnect. Enforcement therefore comes from `relay.py`: for a radio
 `relay_port`, members' panels connect to the server, which pumps bytes to
 `host:remote_port` and `end_assignment` calls `relay.cut()` before the lockout. The K4
 drops a silent client within seconds. The relay admits only an ACTIVE session's member,
-from `assignments.client_addr`, which `note_client_addr` refreshes on every watcher poll.
+from `assignments.client_addr`, which `note_client_addr` refreshes on every session call
+(`/assignments/current`, `/link`, ack, extend), whether from the CLI watcher or the phone
+page.
 The remote link is plain TCP (no UDP; verified with a live K4/0). The client watcher also
 sends `RRN;` at session end (`_end_of_session_disconnect`), but that is only cooperative.
 The fake K4 matches the hardware: `RRC0;` leaves its clients attached.
@@ -166,11 +186,12 @@ touched is `manager.py`. `ManagerError(status, message, **extra)` is translated 
 response by an exception handler in `create_app`, so managers raise it rather than
 `HTTPException`.
 
-`monitor.py` runs one `tick()` per poll interval doing three things: expiring queue offers,
-enforcing session deadlines (an *acked* session ends at its deadline; an unacked one gets
-`ack_grace` more), and reclaiming radios whose panel has been disconnected past
-`disconnect_grace`. It also calls `relay.sync()`, which retries a relay port that could
-not be opened (audited once as `relay.failed`, then `relay.listening`). `tick()` is a
+`monitor.py` runs one `tick()` per poll interval: it expires queue offers, fails stale
+claims, applies bookings (`enforce_bookings`), enforces session deadlines (an *acked*
+session ends at its deadline; an unacked one gets `ack_grace` more), reclaims radios whose
+panel has been disconnected past `disconnect_grace`, probes idle radios, records relay
+traffic and prunes the usage record. It also calls `relay.sync()`, which retries a relay
+port that could not be opened (audited once as `relay.failed`, then `relay.listening`). `tick()` is a
 plain coroutine specifically so tests can drive it directly with shortened timers —
 keep it that way.
 
@@ -227,6 +248,10 @@ for ~10 s after any `RRT`, even to a dead port, and refuses a wrong password sil
 link not confirmed by `CONNECT_TIMEOUT` is a failure. `RRT!;` is still honoured as an
 early refusal (hence `CatClient.request`'s `error_prefix`). The fake models both quirks
 with `silent_refusal` and `refused_cc_window`.
+
+`phone_cli.py` is `k4cm phone`: it gets a pairing code and shows it as a QR code, both
+drawn in the terminal and opened as a PNG, because terminal drawings did not scan in
+macOS Terminal.
 
 ### CAT layer (`src/k4cm/cat.py`)
 
