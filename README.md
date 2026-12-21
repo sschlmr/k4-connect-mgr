@@ -1,9 +1,11 @@
 # K4 Connect Manager
 
 Shares a set of Elecraft K4 transceivers at a central site among members
-operating from home. A central server tracks which K4s exist, who is using
+operating remotely. A central server tracks which K4s exist, who is using
 which one, and which are free; a local client CLI requests a specific radio,
 receives a one-time password, and tells the user's own K4 or K4/0 to connect.
+Members can also use QK4 (a software K4/0), on a computer or, through the
+server's phone page, on an iPhone or iPad.
 
 Access is enforced by the radios themselves: every assignment sets a freshly
 generated random password on the K4, and every ending — release, reclaim,

@@ -2,12 +2,18 @@
 
 ## Overview
 
-k4-connect-mgr (k4cm) lets club members borrow the Elecraft K4s at a central site (mh01.net) from their own K4 or K4/0 at home. One Python package ships two programs:
+k4-connect-mgr (k4cm) lets members borrow the Elecraft K4s at a central site (mh01.net). A member is a callsign the site admin has registered. Members operate with:
+
+- **their own K4 or K4/0**, which k4cm connects and disconnects for them;
+- **QK4 on a computer**, entering the session's details by hand;
+- **QK4 on an iPhone or iPad**, taking and releasing the radio from the station's phone page, at home or away, on Wi-Fi or cellular.
+
+One Python package ships two programs:
 
 | Program | Runs on | Does |
 | --- | --- | --- |
-| `k4cm-server` | The Windows PC at the K4 site | FastAPI service over HTTPS. Tracks radios, users, sessions, queues, bookings and the audit trail in SQLite. The only component that talks CAT to the central K4s. Relays each radio's remote link. |
-| `k4cm` | Each member's Windows, macOS or Linux machine | Typer CLI. Requests a radio, drives the member's own panel over CAT, watches the session, books radios ahead, and serves the browser calendar. |
+| `k4cm-server` | The Windows PC at the K4 site | FastAPI service over HTTPS. Tracks radios, users, sessions, queues, bookings and the audit trail in SQLite. The only component that talks CAT to the central K4s. Relays each radio's remote link. Serves the phone page. |
+| `k4cm` | Each member's Windows, macOS or Linux machine | Typer CLI. Requests a radio, drives the member's own panel over CAT, watches the session, books radios ahead, serves the browser calendar, and signs phones in to the phone page. |
 
 Access is enforced by the radios themselves. Each session sets a fresh random password on the K4, and every ending replaces it with another, so an old password never opens a session.
 
@@ -22,7 +28,7 @@ Access is enforced by the radios themselves. Each session sets a fresh random pa
 ### Where to read next
 
 - **Admin guide**: installing and running the site server.
-- **User guide**: taking, extending and releasing a radio.
+- **User guide**: taking, extending and releasing a radio, with a panel, QK4, or from an iPhone or iPad.
 - **Calendar guide**: booking radios ahead, by CLI or in the browser.
 - **Internals guide**: how the parts work, for anyone changing the code.
 
